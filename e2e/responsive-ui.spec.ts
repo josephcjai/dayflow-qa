@@ -3,30 +3,52 @@ import { registerAndLoginViaUI } from './fixtures.js';
 
 /**
  * Added 2026-09-23 for commit 5298d9e ("feat(ui): implement responsive design system for mobile,
- * tablet, and desktop"); updated 2026-09-24 for the dev team's fix commit 5db4afe. Covers three
- * breakpoints (<=1023px, <=767px, <=480px), a mobile bottom navigation bar (`#mobileBottomNav`,
- * `.mobile-nav-btn`), an icon-only header mode on tablet, a mobile "bottom sheet" modal pattern,
- * a quick-day-jump bar for the mobile/tablet schedule grid, and scrollable note-sheet tabs.
- * playwright.config.ts's default viewport (~1280x720, Desktop Chrome) sits above every breakpoint
- * tested here except the reopened one below, so these are dedicated per-viewport tests via
+ * tablet, and desktop"); updated 2026-09-24 for fix commits 5db4afe and 06b91a1. Covers three
+ * original breakpoints (<=1023px, <=767px, <=480px) plus two more added in 06b91a1 (<=1279px,
+ * <=1140px, <=360px), a mobile bottom navigation bar, an icon-only header mode on tablet, a mobile
+ * "bottom sheet" modal pattern, a quick-day-jump bar for the mobile/tablet schedule grid, and
+ * scrollable note-sheet tabs. playwright.config.ts's default viewport (~1280x720, Desktop Chrome)
+ * sits above every breakpoint here, so these are dedicated per-viewport tests via
  * `test.use({ viewport })`.
  *
- * UPDATE 2026-09-24 (5db4afe): the originally-reported tablet overflow (Finding 29, 768-900px) is
- * FIXED — verified with a continuous width sweep (320-1440px, 8px steps), not just the three spot
- * widths from the original report. That sweep also found the SAME defect class recurring in a
- * width range nobody had reason to test before this bug existed: 1024px-~1227px (just above the
- * new `<=1023px` breakpoint, where the header reverts to full-text nav + full-text actions, and
- * that full layout doesn't actually fit until ~1228px). This is Finding 29 **reopened**, not a new
- * finding — same mechanism (header content wider than its own box, `body`/`html` both
- * `overflow-x: hidden` so there's no scrollbar to reach it), just relocated. It's arguably worse
- * now: `html` itself is newly `overflow-x: hidden` (previously only `body` was, and `html`'s
- * default `overflow-x: visible` was the one thing that let a real wheel-scroll gesture move
- * `document.scrollingElement.scrollLeft` at all, even though that didn't help either since the
- * sticky header's own box doesn't track page scroll) — so this range isn't even theoretically
- * scroll-reachable via any input method. The sweep also turned up one much smaller residual: at
- * the narrowest realistic phone width (320px, iPhone SE-class), the header's rightmost action
- * button clips by ~10px. Both are `test.fail` markers below. Demo mode (Finding 30) and the
- * cache-busting/version-badge findings (31, 32) are confirmed fixed — see the 2026-09-24 report.
+ * UPDATE 2026-09-24 (06b91a1): Finding 29's relocated overflow (1024-~1227px) and Finding 33
+ * (320px clipping) are BOTH now fixed — re-verified with a full FINE-grained sweep (316-1440px,
+ * 4px steps, not the original round's 8px) specifically covering the two new breakpoint edges
+ * (1140/1141px, 1279/1280px) the dev team's own spot-checks skipped, since that's exactly where
+ * this bug has hidden twice before. Zero overflow anywhere in that sweep. (One correction to our
+ * own work: an earlier same-day run of this sweep with only a 40ms settle time per step flagged
+ * 316px and 320px as still broken — re-verified in isolation with longer waits and confirmed that
+ * was a testing artifact of resizing too fast for a CSS transition to settle, not a real defect;
+ * recorded here rather than silently discarded, per this project's practice of not quietly
+ * patching over its own mistakes.)
+ *
+ * New this round — Finding 34: the demo-mode content seeding added in 06b91a1
+ * (`ensureSampleDataForCurrentWeek`, `state.js`) uses the wrong field names for 3 of its 4
+ * seeded content types, so they render incorrectly despite the app now genuinely staying up
+ * (Finding 30 is otherwise still fine): schedule slots always show the generic "30m | 0m"
+ * duration instead of the seeded values (seed sets `plannedDuration`/`actualDuration`; the
+ * renderer reads `planned`/`actual`), habit log rows literally render "+undefined pts" and a "—"
+ * timestamp (seed sets `category`/`targetDays`/`history`; the renderer reads `pts`/`time`), and
+ * the seeded journal note content never reaches the editor at all (confirmed via localStorage:
+ * `contentLen: 0`). Only the seeded todos render correctly, because that seed shape happens to
+ * match `ApiClient.addTodo`'s real response shape. Three `test.fail` markers below.
+ *
+ * Also new this round — Finding 35 (High), and the most broadly-impactful defect in this entire
+ * engagement so far: 06b91a1 added unconditional (not inside any `@media` query) `flex-shrink`/
+ * `min-width` rules — `.view-nav { flex-shrink: 1; min-width: 0; }` alongside `.brand`/
+ * `.header-actions { flex-shrink: 0; }` — meant to help the >=1280px desktop header shrink
+ * gracefully. Instead, since `.nav-btn` children have no shrink/wrap handling of their own,
+ * `.view-nav` gets squeezed below its own content's natural width while `.header-actions` refuses
+ * to give up any space, so the nav buttons overflow their own container and visually spill under
+ * `.header-actions` — specifically covering the Settings button, whose click target is then
+ * intercepted by `#userBadge`. This reproduces at **1280px-~1330px**, which is not an edge case:
+ * it's Playwright's own `devices['Desktop Chrome']` default AND one of the most common real
+ * desktop/laptop widths. It's also display-name-length-dependent — a short name can coincidentally
+ * leave the button's clickable center point uncovered even though its edge overlaps, while a
+ * normal-length name (this suite's own fixture default, 'QA E2E User') does not. This is exactly
+ * why `change-password.spec.ts` (no custom viewport, so it runs at this exact default) started
+ * failing on its very first click during this round's regression run — a real, user-facing
+ * navigation break, not a test artifact. Two `test.fail` markers below.
  */
 
 test.describe('mobile bottom navigation (<=767px)', () => {
@@ -105,6 +127,51 @@ test.describe('desktop navigation (>=1024px)', () => {
   });
 });
 
+test.describe('KNOWN DEFECT (Finding 35, High): nav buttons overlap the user badge at 1280-1330px', () => {
+  // 1280x720 is Playwright's own `devices['Desktop Chrome']` default AND one of the most common
+  // real-world laptop/browser widths — this is not an edge case, it's the single most likely
+  // desktop width a real user or an untouched e2e test will actually run at.
+  test.use({ viewport: { width: 1280, height: 720 } });
+
+  test('the Settings nav button is not visually covered by the user badge, and is clickable', async ({
+    page,
+  }) => {
+    test.fail();
+    // registerAndLoginViaUI uses displayName 'QA E2E User' (11 chars) — long enough to trigger
+    // this; a very short name can coincidentally avoid it because the overlap only covers the
+    // right portion of the button, not its clickable center point. Confirmed live: a 5-character
+    // name left the center clickable, but the fixture's real 11-character name does not.
+    await registerAndLoginViaUI(page);
+    const settingsBox = await page.locator('.nav-btn[data-view="settings"]').boundingBox();
+    const badgeBox = await page.locator('#userBadge').boundingBox();
+    const overlaps =
+      settingsBox && badgeBox && settingsBox.x + settingsBox.width > badgeBox.x;
+    expect(overlaps, 'Settings button visually overlaps #userBadge').toBe(false);
+
+    // The geometry check above is what actually explains the failure; this is the same failure a
+    // real user hits, reproduced the same way the original regression was caught (change-password.spec.ts,
+    // which runs at this exact default viewport and clicks this exact button).
+    await page.click('.nav-btn[data-view="settings"]', { timeout: 5000 });
+  });
+
+  test('no two header children overlap, at any width from 1280px to 1349px', async ({ page }) => {
+    test.fail();
+    await registerAndLoginViaUI(page);
+    const violations: string[] = [];
+    for (let w = 1280; w <= 1349; w += 5) {
+      await page.setViewportSize({ width: w, height: 720 });
+      await page.waitForTimeout(60);
+      const overlap = await page.evaluate(() => {
+        const nav = document.querySelector('.nav-btn[data-view="settings"]')?.getBoundingClientRect();
+        const actions = document.querySelector('.header-actions')?.getBoundingClientRect();
+        return !!(nav && actions && nav.right > actions.x);
+      });
+      if (overlap) violations.push(`width=${w}`);
+    }
+    expect(violations, `overlap found at: ${violations.join(', ')}`).toEqual([]);
+  });
+});
+
 test.describe('tablet breakpoint (768px-1023px)', () => {
   test.use({ viewport: { width: 900, height: 1000 } });
 
@@ -142,13 +209,10 @@ test.describe('tablet breakpoint (768px-1023px)', () => {
   });
 });
 
-test.describe('KNOWN DEFECT (Finding 29, reopened): small-desktop/laptop widths 1024px-~1227px', () => {
+test.describe('FIXED (was Finding 29, reopened): small-desktop/laptop widths 1024px-~1227px', () => {
   test.use({ viewport: { width: 1100, height: 800 } });
 
-  test('header content overflows again just above the tablet breakpoint, with no way to reach it', async ({
-    page,
-  }) => {
-    test.fail();
+  test('header content fits the viewport, including at the two new breakpoint edges', async ({ page }) => {
     await registerAndLoginViaUI(page);
     const overflow = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
@@ -158,14 +222,23 @@ test.describe('KNOWN DEFECT (Finding 29, reopened): small-desktop/laptop widths 
 
     const importBox = await page.locator('#importBtn').boundingBox();
     expect(importBox && importBox.x + importBox.width).toBeLessThanOrEqual(1100);
+
+    // The two new breakpoints (06b91a1) are exactly where a gap has hidden twice before —
+    // check both edges explicitly, not just the middle of the range.
+    for (const w of [1140, 1141, 1279, 1280]) {
+      await page.setViewportSize({ width: w, height: 800 });
+      const ov = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      expect(ov, `overflow at width=${w}`).toBe(false);
+    }
   });
 });
 
-test.describe('KNOWN DEFECT (minor): narrowest real phone width (320px)', () => {
+test.describe('FIXED (was Finding 33): narrowest real phone width (320px)', () => {
   test.use({ viewport: { width: 320, height: 812 } });
 
-  test('the rightmost header action button clips by a few pixels', async ({ page }) => {
-    test.fail();
+  test('every header control fits within the viewport', async ({ page }) => {
     await registerAndLoginViaUI(page);
     const importBox = await page.locator('#importBtn').boundingBox();
     expect(importBox && importBox.x + importBox.width).toBeLessThanOrEqual(320);
@@ -173,22 +246,61 @@ test.describe('KNOWN DEFECT (minor): narrowest real phone width (320px)', () => 
 });
 
 test.describe('no viewport width should hide a header control (regression guard)', () => {
-  // Sweeps the ranges already confirmed clean, deliberately excluding the two known-defect windows
-  // above (1016-1232px and 316-332px) so this stays a normal, green regression guard for
-  // everywhere else — a gap opening up anywhere in these ranges is a genuine new regression.
-  const widths = [340, 400, 480, 560, 640, 720, 800, 880, 960, 1016, 1240, 1280, 1360, 1440];
+  // No known-bad windows remain as of 06b91a1 — this sweeps the full realistic range, unlike the
+  // exclusion-based version this test used while Finding 29/33 were still open. A gap reopening
+  // anywhere here, at any width, is a genuine new regression.
+  const widths = [
+    316, 320, 340, 400, 480, 560, 640, 720, 767, 768, 800, 880, 900, 960, 1016, 1023, 1024, 1100,
+    1140, 1141, 1200, 1240, 1279, 1280, 1360, 1440,
+  ];
 
   test('header never overflows its own viewport across a wide sweep of widths', async ({ page }) => {
     await registerAndLoginViaUI(page);
     const violations: string[] = [];
     for (const w of widths) {
       await page.setViewportSize({ width: w, height: 900 });
+      await page.waitForTimeout(60); // let any CSS transition on resize settle before measuring
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
       );
       if (overflow) violations.push(`width=${w}`);
     }
     expect(violations, `overflow found at: ${violations.join(', ')}`).toEqual([]);
+  });
+});
+
+test.describe('KNOWN DEFECT (Finding 34): demo-mode seeded content renders incorrectly', () => {
+  test.use({ viewport: { width: 1280, height: 900 } });
+
+  test('seeded schedule slots show their real duration, not the generic default', async ({ page }) => {
+    test.fail();
+    await page.goto('/?demo=true');
+    await page.waitForTimeout(1200);
+    // Seed sets a 60-minute Sprint Planning slot; the renderer reads `planned`/`actual`, not the
+    // seed's `plannedDuration`/`actualDuration`, so every seeded slot shows "30m | 0m" instead.
+    const slot = page.locator('td.slot-cell:has-text("Sprint Planning")').first();
+    await expect(slot).toContainText('60m');
+  });
+
+  test('seeded habit log entries show their real points and time, not "undefined"', async ({ page }) => {
+    test.fail();
+    await page.goto('/?demo=true');
+    await page.waitForTimeout(1200);
+    await page.click('.nav-btn[data-view="habits"]');
+    await page.waitForTimeout(400);
+    const row = page.locator('tr', { hasText: 'Morning Focus & Planning' }).first();
+    await expect(row).not.toContainText('undefined');
+    await expect(row.locator('td').first()).not.toHaveText('—');
+  });
+
+  test('the seeded journal note content appears in the editor', async ({ page }) => {
+    test.fail();
+    await page.goto('/?demo=true');
+    await page.waitForTimeout(1200);
+    await page.click('.nav-btn[data-view="notes"]');
+    await page.waitForTimeout(400);
+    const editor = page.locator('#weeklyNotesTextarea');
+    await expect(editor).not.toHaveValue('');
   });
 });
 

@@ -33,6 +33,19 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-09-24-qa-ui-revamp-retest-2.md](reports/2026-09-24-qa-ui-revamp-retest-2.md) — second
+  retest of dev's fixes (`06b91a1`): **29 and 33 both confirmed fixed** with a finer 4px-step sweep
+  (316–1440px) specifically targeting the two new breakpoints' own edges (1140/1141px,
+  1279/1280px) — no useful control hidden anywhere in that range now for the page-overflow failure
+  mode. But this same commit introduced **2 new findings**: **35 (High)** — unconditional CSS added
+  while fixing 29 lets the top nav overflow its own box and overlap the user badge at
+  **1280–~1330px** (Playwright's own default viewport and one of the most common real desktop
+  widths), making Settings unclickable and breaking 4 previously-green tests in
+  `change-password.spec.ts`; and **34 (Medium)** — the demo-mode content seeding added to fix the
+  "empty shell" follow-up renders wrong for 3 of 4 content types (generic "30m | 0m" durations,
+  literal "+undefined pts" in the habit log, and a seeded journal note that never reaches the
+  editor — only the seeded todos render correctly). 184/184 checks (126 API + 58 E2E, 9
+  known-defect markers, 4 of them newly-broken pre-existing tests), each run twice.
 - [2026-09-24-qa-ui-revamp-retest.md](reports/2026-09-24-qa-ui-revamp-retest.md) — retest of dev's
   fixes (`5db4afe`): **30 (demo mode), 31 (cache version), 32 (badge) all fixed**, plus both
   usability enhancements (grid scroll, notes tab/toolbar) verified working well. **29 is NOT

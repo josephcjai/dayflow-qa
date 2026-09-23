@@ -357,6 +357,37 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   whack-a-mole pattern automatically rather than requiring a fourth manual round-trip with another
   ad-hoc spot-check. See the 2026-09-24 report.
 
+  UPDATE 2026-09-24 (`06b91a1`), second retest: Findings 29 (relocated) and 33 are now confirmed
+  fixed — re-verified with a FINER sweep (4px steps, not 8px) explicitly targeting the two new
+  breakpoints' own edges (1140/1141px, 1279/1280px), since that's exactly where this bug hid twice
+  before. Zero overflow found anywhere from 316px to 1440px. Their `test.fail` markers are now
+  normal tests, and the regression-guard sweep no longer needs to exclude any known-bad window — it
+  covers the full range unconditionally. (One correction to our own prior work, recorded rather than
+  quietly fixed: an early pass of this round's sweep with too short a resize-settle wait falsely
+  flagged 316px/320px; re-verified with longer waits and confirmed clean — see the report's Method
+  section.) New Finding 34: the demo-mode content seeding added this same commit renders wrong for
+  3 of its 4 content types (schedule-slot duration, habit points/time, and the journal note all use
+  the wrong field name or otherwise don't reach their renderer; only the seeded todos work, because
+  that shape happens to match `ApiClient.addTodo`'s real response). Three new `test.fail` markers
+  added, one per broken content type.
+
+  Also new this commit — Finding 35 (High), found by the *existing* suite failing, not by new
+  coverage: the same commit's fix for Finding 29 added unconditional (no `@media`) `flex-shrink`/
+  `min-width` rules to `.view-nav`/`.brand`/`.header-actions`, which lets the top nav overflow its
+  own box and visually overlap `#userBadge` at 1280px–~1330px — Playwright's own default desktop
+  viewport and a very common real width. This made the Settings nav button unclickable and broke 4
+  previously-green tests in `e2e/change-password.spec.ts` (all of which click that exact button at
+  the default viewport). Those 4 tests are now `test.fail`-marked with a file-header explanation,
+  deliberately not worked around with a different click target — their `.click()` calls needed an
+  explicit 5-second timeout added, since otherwise the click's actionability retry loop runs to the
+  full 45-second test timeout, which Playwright records as `timedOut` rather than `failed`, and
+  `test.fail()`'s expected-failure bookkeeping only matches the latter (confirmed empirically: the
+  4 tests were hard failures without the explicit timeout, expected-failures immediately after).
+  Two new `test.fail` markers added to `e2e/responsive-ui.spec.ts` for the same finding: a direct
+  click reproduction using this suite's real fixture display name (the bug is display-name-length
+  dependent — a short name can coincidentally leave the button's clickable center exposed), and an
+  overlap sweep across 1280–1349px. See the 2026-09-24 retest-2 report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage
