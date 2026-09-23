@@ -330,6 +330,17 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   `todoRoutes.ts` was NOT updated and still returns 4, so `api/09-note-sheets.spec.ts` (which
   asserts on the raw API response) correctly did **not** need the same update. See the "also
   noticed" section of the 2026-09-17 report for why that split is fine, not a bug.
+- `e2e/responsive-ui.spec.ts` — added 2026-09-23 for the UI revamp commit (`5298d9e`, three new CSS
+  breakpoints, a mobile bottom nav, and a mobile "bottom sheet" modal pattern). Uses per-`describe`
+  `test.use({ viewport })` overrides (375×812 mobile, 1280×800 desktop, 900×1000 tablet) since
+  `playwright.config.ts`'s default desktop viewport sits above every new breakpoint and is
+  structurally blind to this commit. Covers mobile bottom-nav visibility/navigation, the bottom-sheet
+  vs. centered-dialog modal split, desktop nav-label visibility, and tablet icon-only collapse; two
+  `test.fail` known-defect markers cover Findings 29 (tablet header overflow) and 30 (broken demo
+  mode) — see the 2026-09-23 report. Placed in its own `test:e2e:batch4` after first landing in the
+  password-management batch reliably exhausted the shared auth rate limiter partway through its own
+  later tests (see `README.md`'s batching note) — a QA-suite scaling issue, not a product bug, same
+  class as the one that produced `batch1`/`batch2` in the first place.
 
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),

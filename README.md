@@ -33,6 +33,13 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-09-23-qa-ui-revamp-responsive.md](reports/2026-09-23-qa-ui-revamp-responsive.md) — first
+  round after production deployment: dedicated coverage plus a usability/aesthetic review for the
+  UI revamp commit (`5298d9e`, responsive design system). **4 new findings**: header action buttons
+  unreachable on tablet widths 768–900px (29, High — contradicts the commit's own goal), the new
+  `?demo=true` preview mode never actually shows the app (30), a missed cache-busting version bump
+  (31), and a stale "v2.3" version badge (32); 174/174 checks (126 API + 48 E2E, 2 new known-defect
+  markers), each run twice.
 - [2026-09-22-qa-password-management-retest-3.md](reports/2026-09-22-qa-password-management-retest-3.md)
   — third retest (`448ea06`): **18, 25, 26, 27, 28 all verified fixed**. This closes every finding
   raised across the whole password-management review (13–28); zero known-defect markers remain;
@@ -123,15 +130,21 @@ client — a real DayFlow gap, fixed 2026-08-31, see
 [reports/2026-08-31-qa-retest.md](reports/2026-08-31-qa-retest.md). What's left is just the
 limiter doing its job against a shared environment, not a bug.)
 
-**`npm run test:e2e` now runs in three batches (two until 2026-09-21) with a `stack:reset-api` in between**, as of
-2026-09-17. The suite has grown enough (24 registrations/logins across 9 files at last count) that
-a single clean run started brushing up against the very same shared 50-attempts/15-min budget
-`api/13-proxy.spec.ts` exercises above — confirmed live with a direct 429 probe against nginx-qa
-immediately after a run that failed several unrelated tests with the exact "registration never
-completes" symptom this same budget exhaustion has always produced. Not a DayFlow bug (the limiter
-is doing exactly its job) — a QA-suite scaling issue, fixed by splitting `test:e2e` into
-`test:e2e:batch1`/`batch2` (see package.json) with a reset between them. Keep the two batches
-roughly balanced by registration count as new e2e files are added, or this will quietly resurface.
+**`npm run test:e2e` now runs in four batches (three from 2026-09-21, two until then) with a
+`stack:reset-api` in between**, as of 2026-09-17. The suite has grown enough (24 registrations/logins
+across 9 files at last count) that a single clean run started brushing up against the very same
+shared 50-attempts/15-min budget `api/13-proxy.spec.ts` exercises above — confirmed live with a
+direct 429 probe against nginx-qa immediately after a run that failed several unrelated tests with
+the exact "registration never completes" symptom this same budget exhaustion has always produced.
+Not a DayFlow bug (the limiter is doing exactly its job) — a QA-suite scaling issue, fixed by
+splitting `test:e2e` into `test:e2e:batch1`/`batch2` (see package.json) with a reset between them.
+Keep the batches roughly balanced by registration count as new e2e files are added, or this will
+quietly resurface — confirmed resurfacing 2026-09-23 when `e2e/responsive-ui.spec.ts` (7
+registrations) was first dropped into the already-dense password-management batch (`forgot-password.spec.ts`
++ `change-password.spec.ts`, which each make several *non-registration* auth calls — wrong
+passwords, resets — against the same shared budget): its later, desktop/tablet-viewport tests
+started reliably timing out waiting for `#app` after registration. Fixed by giving it its own
+`test:e2e:batch4` rather than rebalancing the password batch.
 
 **Verifying `NODE_ENV=production`-only behavior** (error-message masking, and the removal of every
 route's fallback to the in-memory store on a DB failure — see commit 1be7769) needs two extra,
