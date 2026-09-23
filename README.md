@@ -33,6 +33,13 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-09-24-qa-ui-revamp-retest.md](reports/2026-09-24-qa-ui-revamp-retest.md) — retest of dev's
+  fixes (`5db4afe`): **30 (demo mode), 31 (cache version), 32 (badge) all fixed**, plus both
+  usability enhancements (grid scroll, notes tab/toolbar) verified working well. **29 is NOT
+  fixed — it relocated** from 768–900px to 1024–~1227px (same root cause, one breakpoint over),
+  found via a full 320–1440px width sweep rather than re-checking the original spot widths; **1 new
+  minor finding** (33: the narrowest phone width, 320px, still clips a header button by ~10px).
+  179/179 checks (126 API + 53 E2E, 2 known-defect markers), each run twice.
 - [2026-09-23-qa-ui-revamp-responsive.md](reports/2026-09-23-qa-ui-revamp-responsive.md) — first
   round after production deployment: dedicated coverage plus a usability/aesthetic review for the
   UI revamp commit (`5298d9e`, responsive design system). **4 new findings**: header action buttons

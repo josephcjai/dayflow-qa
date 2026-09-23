@@ -342,6 +342,21 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   later tests (see `README.md`'s batching note) — a QA-suite scaling issue, not a product bug, same
   class as the one that produced `batch1`/`batch2` in the first place.
 
+  UPDATE 2026-09-24 (`5db4afe`): retested per the dev reply. Findings 30–32 confirmed fixed — their
+  `test.fail` markers (30) and known-issue assertions are now normal tests, with the demo-mode test
+  strengthened (longer observation window, asserts zero 401s, not just immediate visibility).
+  Finding 29 was NOT fixed — this round's brief was explicitly to sweep a continuous range of
+  widths rather than re-check the three original spot widths (768/820/900px), and that sweep found
+  the identical defect relocated to 1024px–~1227px (immediately above the new breakpoint this
+  commit introduced) plus a new, much smaller residual at 320px (Finding 33). Added: a `test.fail`
+  at 1100px for the relocated Finding 29, a `test.fail` at 320px for Finding 33, coverage for the
+  new quick-day-jump bar and notes-tab/toolbar/filter-pill fixes, and — the important structural
+  addition — a normal, permanently-green **sweep test** (14 representative widths from 340px to
+  1440px, excluding the two currently-known-bad windows) asserting no header overflow anywhere in
+  the ranges already confirmed clean. This is meant to catch a third occurrence of this exact
+  whack-a-mole pattern automatically rather than requiring a fourth manual round-trip with another
+  ad-hoc spot-check. See the 2026-09-24 report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage
