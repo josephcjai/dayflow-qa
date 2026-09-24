@@ -386,7 +386,33 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   Two new `test.fail` markers added to `e2e/responsive-ui.spec.ts` for the same finding: a direct
   click reproduction using this suite's real fixture display name (the bug is display-name-length
   dependent — a short name can coincidentally leave the button's clickable center exposed), and an
-  overlap sweep across 1280–1349px. See the 2026-09-24 retest-2 report.
+  overlap sweep across 1280–1349px.
+
+  UPDATE 2026-09-24 (`f0605e3`), third retest: Finding 35 confirmed fixed (`.view-nav` reverted to
+  `flex-shrink: 0`) — both markers now normal tests, `e2e/change-password.spec.ts` reverted to its
+  original state (no `test.fail`, no artificial click timeout). Finding 34 (all 3 sub-issues) and
+  the unfiled Month-view mobile clipping also confirmed fixed.
+
+  But removing `.view-nav`'s last bit of shrink flexibility left the header with zero degrees of
+  freedom, opening Finding 36 (High): with `.brand`/`.view-nav`/`.header-actions` now ALL
+  `flex-shrink: 0` and no wrapping, `.header-actions` renders completely off-screen at
+  **1141–1311px** and **1351–1505px** — exactly the two ranges where one side's compaction
+  breakpoint has toggled but the other's hasn't yet, so their combined width exceeds the viewport
+  with nothing able to give way. Critically, `document.documentElement.scrollWidth` reports NO
+  overflow at any width in either band (`.app-header` is `position: sticky` with `overflow:
+  visible`; the precise browser mechanics weren't fully run to ground, but the practical effect is
+  that scrollWidth is not a reliable signal here) — meaning every prior scrollWidth-based check in
+  this test file, and the dev team's own reported verification table, would call this clean. It
+  isn't. The general regression-guard sweep test was rewritten from a `scrollWidth` check to direct
+  per-button `getBoundingClientRect()` checks against the viewport, which is what actually caught
+  this; its width list now excludes the two known-bad bands (each covered by Finding 36's own
+  dedicated `test.fail` markers). The "desktop navigation" describe block's assertions were also
+  updated — action-button labels are now intentionally icon-only at 1280px (Breakpoint 0 widened to
+  `<=1350px` this same commit), which is a deliberate behavior change, not a regression; the old
+  assertion was simply stale. See the 2026-09-24 retest-3 report, which recommends a structural fix
+  (real shrink/wrap on the header buttons, or a single resize-observer-driven compaction toggle)
+  given this is the fourth consecutive round a header-overflow fix has relocated rather than closed
+  the same underlying gap.
 
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),

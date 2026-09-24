@@ -33,6 +33,20 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-09-24-qa-ui-revamp-retest-3.md](reports/2026-09-24-qa-ui-revamp-retest-3.md) — third
+  retest of dev's fixes (`f0605e3`): **35, 34, and the unfiled Month-view mobile clipping all
+  confirmed fixed.** But fixing 35 (reverting `.view-nav` to `flex-shrink: 0`) removed the header's
+  only remaining slack, opening **1 new finding (36, High)**: Export/Import/Logout/the notification
+  bell render completely off-screen at **1141–1311px and 1351–1505px** — two large bands covering
+  many ordinary laptop widths (including the very common 1366×768) — with
+  `document.documentElement.scrollWidth` reporting no overflow at all, meaning every prior
+  scrollWidth-based check (ours and the dev team's own reported verification table) missed it. This
+  is the fourth consecutive round where a header-overflow fix relocated rather than closed the
+  underlying gap; the report recommends a structural fix (real shrink/wrap, or a single
+  resize-observer-driven compaction toggle) over a fifth breakpoint patch. The regression-guard
+  sweep test was rewritten to check button bounding boxes directly instead of `scrollWidth`, since
+  that's what actually missed this. 189/189 checks (126 API + 63 E2E, 3 known-defect markers), each
+  run twice.
 - [2026-09-24-qa-ui-revamp-retest-2.md](reports/2026-09-24-qa-ui-revamp-retest-2.md) — second
   retest of dev's fixes (`06b91a1`): **29 and 33 both confirmed fixed** with a finer 4px-step sweep
   (316–1440px) specifically targeting the two new breakpoints' own edges (1140/1141px,

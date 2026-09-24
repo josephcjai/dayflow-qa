@@ -7,17 +7,17 @@ import { registerAndLoginViaUI } from './fixtures.js';
  * validation, single-user isolation) is in api/15-password-management.spec.ts; this file only
  * covers what needs the real form.
  *
- * UPDATE 2026-09-24 (06b91a1): the 4 tests below that click `.nav-btn[data-view="settings"]` are
- * now `test.fail` markers, NOT because of a bug in this file — this suite runs at
- * `playwright.config.ts`'s default viewport (1280x720, Playwright's own `devices['Desktop Chrome']`
- * default), and that exact width is where Finding 35 lives: unconditional `flex-shrink`/`min-width`
- * CSS added this commit lets the top nav overflow its own box and visually spill under the header's
- * user badge, which intercepts the Settings button's click. This is a genuine, newly-introduced
- * product regression, confirmed and root-caused in `e2e/responsive-ui.spec.ts`'s dedicated Finding
- * 35 describe block (which reproduces it directly, with geometry checks explaining exactly why) —
- * see the 2026-09-24 retest-3 report. These markers exist so this file keeps failing loudly and
- * visibly for exactly this reason until it's fixed, rather than being quietly worked around with a
- * different click target here.
+ * UPDATE 2026-09-24 (06b91a1): the 4 tests below that click `.nav-btn[data-view="settings"]` were
+ * briefly `test.fail` markers for Finding 35 (the top nav overlapped the header's user badge at
+ * this suite's default 1280x720 viewport, intercepting the Settings click).
+ *
+ * UPDATE 2026-09-24 (f0605e3): Finding 35 is fixed (`.view-nav` reverted to `flex-shrink: 0`) and
+ * confirmed live — "Expected to fail, but passed" on all 4 markers, so they're back to normal
+ * tests. Note this does NOT mean the header is fully fixed at every width in this range: a
+ * different, newly-discovered defect (Finding 36 — `.header-actions`, not `.view-nav`, now
+ * overflows at 1141-1311px and 1351-1505px) can still make Export/Import/Logout/the notification
+ * bell unreachable at some nearby widths, but not at this file's exact default viewport, and not
+ * via the Settings button — see `e2e/responsive-ui.spec.ts` and the 2026-09-24 retest-3 report.
  */
 const OLD_PW = 'CorrectHorseBattery9';
 const NEW_PW = 'BrandNewPassw0rd!';
@@ -26,9 +26,8 @@ test.describe('Settings — change password', () => {
   test('the Account & Security card is present for a password account, with the current-password field shown', async ({
     page,
   }) => {
-    test.fail(); // Finding 35 — see file header
     await registerAndLoginViaUI(page);
-    await page.click('.nav-btn[data-view="settings"]', { timeout: 5000 }); // short timeout: Finding 35 means this hangs to the full default otherwise
+    await page.click('.nav-btn[data-view="settings"]');
     await expect(page.locator('#settingsAccountCard')).toBeVisible();
     await expect(page.locator('#settingsCurrentPasswordGroup')).toBeVisible();
     await expect(page.locator('#settingsSavePasswordBtn')).toContainText(/update password/i);
@@ -37,9 +36,8 @@ test.describe('Settings — change password', () => {
   test('mismatched confirmation and a wrong current password are rejected with a visible error; password is unchanged', async ({
     page,
   }) => {
-    test.fail(); // Finding 35 — see file header
     const { email } = await registerAndLoginViaUI(page);
-    await page.click('.nav-btn[data-view="settings"]', { timeout: 5000 }); // short timeout: Finding 35 means this hangs to the full default otherwise
+    await page.click('.nav-btn[data-view="settings"]');
 
     await page.fill('#settingsCurrentPassword', OLD_PW);
     await page.fill('#settingsNewPassword', NEW_PW);
@@ -62,9 +60,8 @@ test.describe('Settings — change password', () => {
   });
 
   test('a successful change clears the form, and only the new password signs in afterwards', async ({ page }) => {
-    test.fail(); // Finding 35 — see file header
     const { email } = await registerAndLoginViaUI(page);
-    await page.click('.nav-btn[data-view="settings"]', { timeout: 5000 }); // short timeout: Finding 35 means this hangs to the full default otherwise
+    await page.click('.nav-btn[data-view="settings"]');
 
     await page.fill('#settingsCurrentPassword', OLD_PW);
     await page.fill('#settingsNewPassword', NEW_PW);
@@ -99,7 +96,6 @@ test.describe('Settings — change password', () => {
     page,
     browser,
   }) => {
-    test.fail(); // Finding 35 — see file header
     const { email } = await registerAndLoginViaUI(page);
 
     // a second, independent session for the same account
@@ -111,7 +107,7 @@ test.describe('Settings — change password', () => {
     await expect(other.locator('#app')).toBeVisible();
 
     const tokenBefore = await page.evaluate(() => localStorage.getItem('dayflow_token'));
-    await page.click('.nav-btn[data-view="settings"]', { timeout: 5000 }); // short timeout: Finding 35 means this hangs to the full default otherwise
+    await page.click('.nav-btn[data-view="settings"]');
     await page.fill('#settingsCurrentPassword', OLD_PW);
     await page.fill('#settingsNewPassword', NEW_PW);
     await page.fill('#settingsConfirmPassword', NEW_PW);
