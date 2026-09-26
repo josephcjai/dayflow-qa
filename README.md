@@ -33,6 +33,19 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-09-26-qa-ui-revamp-final-verification.md](reports/2026-09-26-qa-ui-revamp-final-verification.md)
+  — final verification (`8ebf89a`) of the dev team's reply to the production-readiness review.
+  **Still recommends promoting to production.** The cache-busting bump (`v=2.9.7`) is confirmed
+  clean. The claimed "ResizeObserver hardening" for content-driven header overflow is **not
+  reliably resolved** — the identical synthetic stress test from the prior round, re-run 9 times in
+  a row, only triggered correct compaction on 2 of 9 attempts (confirmed via an independent observer
+  that the underlying `ResizeObserver` itself fires every time; the app's own callback appears to
+  sometimes read layout state before it's fully committed). Doesn't change the recommendation,
+  because nothing in the current app actually produces that scenario, and the real, thoroughly-
+  exercised scenario (a user resizing their browser) remains 100% clean across a fifth independent
+  322-width sweep. Also noted: the `v2.5.0` tag the dev reply describes under "Next Steps" does not
+  exist on the remote yet. 190/190 checks (126 API + 64 E2E) each run twice, plus a clean 13/13
+  production-mode pass.
 - [2026-09-26-qa-ui-revamp-production-readiness.md](reports/2026-09-26-qa-ui-revamp-production-readiness.md)
   — production-readiness review ahead of the dev team's planned deploy (`b16314d`, seven commits
   since `v2.4.1`). **Recommends promoting, after bumping the cache-busting version string** — the

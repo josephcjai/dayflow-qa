@@ -37,21 +37,24 @@ import { registerAndLoginViaUI } from './fixtures.js';
  * dispatched a `resize` event directly showed the backstop correctly detects the overflow and
  * compacts the header — proving the fix targets the right element now.
  *
- * A secondary, lower-priority observation from that same synthetic testing, not filed as a defect:
- * when the identical width injection was instead paired with a real `page.setViewportSize()` call
- * (as a genuine browser resize would present it) rather than a directly-dispatched synthetic
- * `resize` event, the backstop did not reliably re-run its compaction check, despite the resize
- * event firing (confirmed separately). This wasn't fully root-caused — it may be specific to how
- * Playwright's CDP-level viewport resize interacts with the app's listener versus a real OS-level
- * window resize, which this environment can't easily simulate. It's flagged here rather than
- * dropped because the scenario it stress-tests — a button's content growing wider for reasons
- * unrelated to the viewport changing (e.g. a future longer label, async content, a different
- * locale) — is exactly the kind of case a "structural, resize-driven backstop" is meant to catch
- * and the CSS breakpoints alone cannot. It does not affect the primary, confirmed-clean scenario
- * above (breakpoint-crossing via window resize, which is what real users actually do and what the
- * whole five-commit saga has been about), so it isn't blocking — but it means the backstop should
- * not yet be relied on as a complete substitute for careful review of any future header content
- * change.
+ * UPDATE 2026-09-26 (8ebf89a): the dev team's reply to the above observation added
+ * `ResizeObserver.observe()` calls on `.header-actions` and `.view-nav` directly (previously only
+ * `.app-header`, whose own box never changes size regardless of internal overflow, was observed),
+ * intending to catch content-driven overflow with no accompanying window resize. Re-ran the
+ * identical synthetic test (widen `#importBtn` only, dispatch nothing, wait) **9 times in a row**:
+ * confirmed the underlying `ResizeObserver` genuinely does fire on `.header-actions` when its
+ * content grows (verified with an independent observer of our own), but the app's own compaction
+ * only actually engaged in **2 of 9 runs** — the other 7 left the header overflowing with no
+ * compaction applied at all, despite identical setup each time. This is a real, reproducible race
+ * condition, not a one-off flake: the observer fires, but `updateHeader()`'s own measurement
+ * appears to sometimes run against a layout state that hasn't been fully committed yet. Not
+ * root-caused further (this is a browser rendering-pipeline timing question, past what black-box
+ * testing can pin down without instrumenting the app's own code). Still not filed as a blocking
+ * defect: it only affects the synthetic, content-grows-without-a-resize scenario, which nothing in
+ * the current app actually triggers, and it does NOT affect the real, thoroughly-confirmed scenario
+ * this whole saga has been about (re-confirmed clean, again, via the same 322-width sweep on this
+ * commit). But the dev reply's claim that this "resolves" the observation does not hold up under
+ * repeated testing — it should be treated as a partial, unreliable mitigation, not a closed item.
  *
  * Finding 34 (demo-mode content: generic "30m | 0m" durations, "+undefined pts" habit rows, and a
  * seeded journal note that never reached the editor) was fixed in f0605e3 and stays fixed here.

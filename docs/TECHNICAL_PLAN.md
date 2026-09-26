@@ -453,6 +453,21 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   would not receive this fix — recommended fixing before the planned production deploy. See the
   2026-09-26 production-readiness report.
 
+  UPDATE 2026-09-26 (`8ebf89a`), final verification: the cache-busting bump (`v=2.9.7`) is
+  confirmed clean across the whole codebase. The dev team's reply also added `ResizeObserver`
+  coverage of `.header-actions`/`.view-nav` (not just `.app-header`) intending to close the
+  content-driven-overflow gap noted above — re-testing found this does NOT reliably work: the
+  identical synthetic scenario (widen `#importBtn` only, no viewport change) re-run 9 times in a
+  row triggered correct compaction only 2 of 9 times, despite independently confirming the
+  underlying `ResizeObserver` itself fires every time (a race between the observer firing and
+  `updateHeader()` reading fully-committed layout, not a missing-observer problem). Not
+  root-caused further; flagged as a real, reproducible issue in the spec file and report, but
+  explicitly NOT blocking — nothing in the current app produces this scenario, and the real,
+  actually-exercised scenario (browser resize) remains clean on a fifth independent 322-width
+  sweep. Also confirmed via `git ls-remote --tags` that the `v2.5.0` tag the dev reply describes
+  under its "Next Steps" does not exist on the remote yet. Overall recommendation stands: proceed
+  with the production promotion. See the 2026-09-26 final-verification report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage
