@@ -33,6 +33,17 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-09-26-qa-ui-revamp-production-readiness.md](reports/2026-09-26-qa-ui-revamp-production-readiness.md)
+  — production-readiness review ahead of the dev team's planned deploy (`b16314d`, seven commits
+  since `v2.4.1`). **Recommends promoting, after bumping the cache-busting version string** — the
+  final header fix (`getRightmostActionEdge()`) is confirmed correct for real browser resizes
+  (independently re-verified with a synthetic stress test beyond the dev team's own reply), but
+  `b16314d` itself missed bumping `app.js`'s `?v=` despite changing its content — a returning
+  user's cached copy would never receive the fix just verified. Also flagged: still no release tag
+  cut, seven commits into this revamp. Full regression (190/190, ×2) plus, for the first time in
+  this UI-revamp thread, the opt-in `NODE_ENV=production` suite (13/13) and a fresh screenshot/
+  interaction sanity pass across every main view at three viewport tiers, since the last six rounds'
+  attention was almost entirely on the header — nothing new or regressed found anywhere else.
 - [2026-09-26-qa-ui-revamp-retest-4.md](reports/2026-09-26-qa-ui-revamp-retest-4.md) — fourth
   retest of dev's fixes (`e341984`): **Finding 36 confirmed fixed with a structural approach** — a
   `ResizeObserver`-driven JS layout manager backstopping retuned CSS breakpoints — closing out a

@@ -434,6 +434,25 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   missed this bug class multiple times, so only continuous coverage is trusted for it going
   forward. See the 2026-09-26 retest-4 report.
 
+  UPDATE 2026-09-26 (`b16314d`), production-readiness review: the `logoutBtn`-preference bug above
+  is fixed — `getRightmostActionEdge()` now measures every visible button/badge in `.header-actions`
+  and takes the true maximum. Confirmed via the same 322-width sweep (still clean) plus a targeted
+  synthetic test (artificially widened only `#importBtn`, dispatched `resize`, confirmed the
+  backstop correctly compacts based on it) proving the fix targets the right element, not just that
+  existing behavior coincidentally still passes. One secondary, non-blocking observation from that
+  same synthetic testing: pairing the identical injection with a real `page.setViewportSize()` call
+  instead of a direct `resize` dispatch didn't reliably trigger the backstop, despite the resize
+  event separately confirmed to fire — not root-caused, flagged in the spec file's header comment
+  since it bears on the backstop's reliability for a content-driven (not viewport-driven) overflow.
+  This round also went beyond the header specifically, being an explicit production-readiness
+  review: ran the opt-in `NODE_ENV=production` suite (13/13, not otherwise exercised by this
+  six-round UI thread since none of those commits touched server code) and a fresh screenshot/
+  interaction sanity pass across every main view at three viewport tiers — nothing new found. Also
+  flagged as a process gap, not a functional defect: `b16314d` changed `app.js`'s content without
+  bumping its `?v=` cache-busting string in `index.html`, so a browser with a cached prior copy
+  would not receive this fix — recommended fixing before the planned production deploy. See the
+  2026-09-26 production-readiness report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage

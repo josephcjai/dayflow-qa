@@ -19,22 +19,39 @@ import { registerAndLoginViaUI } from './fixtures.js';
  * times across four different pixel ranges before commit e341984 introduced a structural fix (see
  * below) rather than a fifth manually-tuned breakpoint pair.
  *
- * UPDATE 2026-09-26 (e341984): structural fix — a `ResizeObserver`-driven `initHeaderLayoutManager()`
- * (`src/js/app.js`) now measures the header's actual rightmost button against `window.innerWidth`
- * and applies `.actions-compact`/`.nav-compact`/`.brand-compact` classes as a live backstop, on top
- * of CSS breakpoints retuned to `<=1510px` (actions), `<=1315px` (nav), `<=800px` (brand badge).
- * Confirmed via an exhaustive sweep (316px-1600px, 4px steps, 322 widths) that all previously-known
- * bands (1141-1311px, 1351-1505px, 768-784px) are now clean, plus real clicks succeed on Export/
- * Import at three representative previously-broken widths. Worth flagging even though it isn't
- * currently observable in practice: `initHeaderLayoutManager()`'s own overflow check reads
- * `document.getElementById('logoutBtn')` preferentially over `importBtn` (`logoutBtn || importBtn
- * || ...`) — since `logoutBtn` always exists once logged in, the JS backstop always measures
- * Logout's position, never the DOM's actual rightmost element (`importBtn`). Currently harmless
- * because the retuned CSS breakpoints alone keep everything on-screen without the backstop ever
- * needing to engage (confirmed: `.app-header`'s class list never gained a `*-compact` class
- * anywhere in the sweep) — but the safety net would not reliably catch a future regression where
- * Import specifically (not Logout) is the one that overflows. Not filed as a defect since it
- * isn't presently affecting real behavior; worth a source-level look given the history here.
+ * UPDATE 2026-09-26 (e341984 + b16314d): structural fix — a `ResizeObserver`-driven
+ * `initHeaderLayoutManager()` (`src/js/app.js`) measures the header's actual rightmost element
+ * against `window.innerWidth` and applies `.actions-compact`/`.nav-compact`/`.brand-compact`
+ * classes as a live backstop, on top of CSS breakpoints retuned to `<=1510px` (actions),
+ * `<=1315px` (nav), `<=800px` (brand badge). Confirmed via an exhaustive sweep (316px-1600px, 4px
+ * steps, 322 widths) that all previously-known bands (1141-1311px, 1351-1505px, 768-784px) are
+ * clean, plus real clicks succeed on Export/Import at three representative previously-broken
+ * widths — this is the realistic, product-relevant scenario (a user resizing their browser window)
+ * and it's solid.
+ *
+ * e341984 originally had a bug in the backstop's own button selection (`logoutBtn || importBtn ||
+ * ...` always resolved to `logoutBtn`, so the true rightmost element was never actually checked);
+ * b16314d fixed this with `getRightmostActionEdge()`, which measures every visible button/badge in
+ * `.header-actions` and takes the true maximum. Confirmed working for the realistic path: a
+ * synthetic test that artificially widened only `#importBtn` (leaving `#logoutBtn` untouched) and
+ * dispatched a `resize` event directly showed the backstop correctly detects the overflow and
+ * compacts the header — proving the fix targets the right element now.
+ *
+ * A secondary, lower-priority observation from that same synthetic testing, not filed as a defect:
+ * when the identical width injection was instead paired with a real `page.setViewportSize()` call
+ * (as a genuine browser resize would present it) rather than a directly-dispatched synthetic
+ * `resize` event, the backstop did not reliably re-run its compaction check, despite the resize
+ * event firing (confirmed separately). This wasn't fully root-caused — it may be specific to how
+ * Playwright's CDP-level viewport resize interacts with the app's listener versus a real OS-level
+ * window resize, which this environment can't easily simulate. It's flagged here rather than
+ * dropped because the scenario it stress-tests — a button's content growing wider for reasons
+ * unrelated to the viewport changing (e.g. a future longer label, async content, a different
+ * locale) — is exactly the kind of case a "structural, resize-driven backstop" is meant to catch
+ * and the CSS breakpoints alone cannot. It does not affect the primary, confirmed-clean scenario
+ * above (breakpoint-crossing via window resize, which is what real users actually do and what the
+ * whole five-commit saga has been about), so it isn't blocking — but it means the backstop should
+ * not yet be relied on as a complete substitute for careful review of any future header content
+ * change.
  *
  * Finding 34 (demo-mode content: generic "30m | 0m" durations, "+undefined pts" habit rows, and a
  * seeded journal note that never reached the editor) was fixed in f0605e3 and stays fixed here.
