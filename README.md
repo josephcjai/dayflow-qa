@@ -33,6 +33,18 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-09-26-qa-ui-revamp-retest-4.md](reports/2026-09-26-qa-ui-revamp-retest-4.md) — fourth
+  retest of dev's fixes (`e341984`): **Finding 36 confirmed fixed with a structural approach** — a
+  `ResizeObserver`-driven JS layout manager backstopping retuned CSS breakpoints — closing out a
+  header-overflow defect class that recurred across five consecutive commits. Verified with an
+  exhaustive 322-width sweep (316–1600px, 4px steps) plus real clicks at the three formerly-broken
+  widths; zero exceptions found. One latent (not currently observable) issue flagged: the new JS
+  backstop's overflow check always reads `#logoutBtn`'s position, never the DOM's actual rightmost
+  button (`#importBtn`) — harmless today only because the CSS breakpoints alone are generous enough
+  that the backstop never needs to engage. The regression-guard sweep test was widened from a
+  curated width list to a genuinely continuous 8px-step sweep across the full range, since a
+  hand-picked list has now missed this exact bug class multiple times. 190/190 checks (126 API +
+  64 E2E), each run twice.
 - [2026-09-24-qa-ui-revamp-retest-3.md](reports/2026-09-24-qa-ui-revamp-retest-3.md) — third
   retest of dev's fixes (`f0605e3`): **35, 34, and the unfiled Month-view mobile clipping all
   confirmed fixed.** But fixing 35 (reverting `.view-nav` to `flex-shrink: 0`) removed the header's

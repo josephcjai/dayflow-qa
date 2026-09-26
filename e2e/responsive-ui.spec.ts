@@ -3,70 +3,41 @@ import { registerAndLoginViaUI } from './fixtures.js';
 
 /**
  * Added 2026-09-23 for commit 5298d9e ("feat(ui): implement responsive design system for mobile,
- * tablet, and desktop"); updated 2026-09-24 for fix commits 5db4afe and 06b91a1. Covers three
- * original breakpoints (<=1023px, <=767px, <=480px) plus two more added in 06b91a1 (<=1279px,
- * <=1140px, <=360px), a mobile bottom navigation bar, an icon-only header mode on tablet, a mobile
- * "bottom sheet" modal pattern, a quick-day-jump bar for the mobile/tablet schedule grid, and
- * scrollable note-sheet tabs. playwright.config.ts's default viewport (~1280x720, Desktop Chrome)
- * sits above every breakpoint here, so these are dedicated per-viewport tests via
- * `test.use({ viewport })`.
+ * tablet, and desktop"). Covers a mobile bottom navigation bar, an icon-only header mode on
+ * tablet/desktop, a mobile "bottom sheet" modal pattern, a quick-day-jump bar for the
+ * mobile/tablet schedule grid, and scrollable note-sheet tabs. playwright.config.ts's default
+ * viewport (~1280x720, Desktop Chrome) sits above the mobile breakpoint, so these are dedicated
+ * per-viewport tests via `test.use({ viewport })`.
  *
- * UPDATE 2026-09-24 (06b91a1): Finding 29's relocated overflow (1024-~1227px) and Finding 33
- * (320px clipping) are BOTH now fixed — re-verified with a full FINE-grained sweep (316-1440px,
- * 4px steps, not the original round's 8px) specifically covering the two new breakpoint edges
- * (1140/1141px, 1279/1280px) the dev team's own spot-checks skipped, since that's exactly where
- * this bug has hidden twice before. Zero overflow anywhere in that sweep. (One correction to our
- * own work: an earlier same-day run of this sweep with only a 40ms settle time per step flagged
- * 316px and 320px as still broken — re-verified in isolation with longer waits and confirmed that
- * was a testing artifact of resizing too fast for a CSS transition to settle, not a real defect;
- * recorded here rather than silently discarded, per this project's practice of not quietly
- * patching over its own mistakes.)
+ * History of the header-overflow saga (Findings 29, 33, 35, 36), briefly, because the exact
+ * breakpoint values below have changed on every one of five consecutive commits and will likely
+ * change again: the header's action buttons (Export/Import/Logout/notification bell) and its top
+ * nav (Schedule Grid/Habit Ledger/.../Settings) each collapse to icon-only text under their own,
+ * independently-tuned `@media` breakpoint. Every time those two breakpoints' pixel values didn't
+ * happen to add up — one side compact, the other not yet, combined width exceeding the viewport —
+ * a control rendered off-screen, unclickable, with zero visual indication. This recurred FOUR
+ * times across four different pixel ranges before commit e341984 introduced a structural fix (see
+ * below) rather than a fifth manually-tuned breakpoint pair.
  *
- * New this round — Finding 34: the demo-mode content seeding added in 06b91a1
- * (`ensureSampleDataForCurrentWeek`, `state.js`) uses the wrong field names for 3 of its 4
- * seeded content types, so they render incorrectly despite the app now genuinely staying up
- * (Finding 30 is otherwise still fine): schedule slots always show the generic "30m | 0m"
- * duration instead of the seeded values (seed sets `plannedDuration`/`actualDuration`; the
- * renderer reads `planned`/`actual`), habit log rows literally render "+undefined pts" and a "—"
- * timestamp (seed sets `category`/`targetDays`/`history`; the renderer reads `pts`/`time`), and
- * the seeded journal note content never reaches the editor at all (confirmed via localStorage:
- * `contentLen: 0`). Only the seeded todos render correctly, because that seed shape happens to
- * match `ApiClient.addTodo`'s real response shape. Three `test.fail` markers below.
+ * UPDATE 2026-09-26 (e341984): structural fix — a `ResizeObserver`-driven `initHeaderLayoutManager()`
+ * (`src/js/app.js`) now measures the header's actual rightmost button against `window.innerWidth`
+ * and applies `.actions-compact`/`.nav-compact`/`.brand-compact` classes as a live backstop, on top
+ * of CSS breakpoints retuned to `<=1510px` (actions), `<=1315px` (nav), `<=800px` (brand badge).
+ * Confirmed via an exhaustive sweep (316px-1600px, 4px steps, 322 widths) that all previously-known
+ * bands (1141-1311px, 1351-1505px, 768-784px) are now clean, plus real clicks succeed on Export/
+ * Import at three representative previously-broken widths. Worth flagging even though it isn't
+ * currently observable in practice: `initHeaderLayoutManager()`'s own overflow check reads
+ * `document.getElementById('logoutBtn')` preferentially over `importBtn` (`logoutBtn || importBtn
+ * || ...`) — since `logoutBtn` always exists once logged in, the JS backstop always measures
+ * Logout's position, never the DOM's actual rightmost element (`importBtn`). Currently harmless
+ * because the retuned CSS breakpoints alone keep everything on-screen without the backstop ever
+ * needing to engage (confirmed: `.app-header`'s class list never gained a `*-compact` class
+ * anywhere in the sweep) — but the safety net would not reliably catch a future regression where
+ * Import specifically (not Logout) is the one that overflows. Not filed as a defect since it
+ * isn't presently affecting real behavior; worth a source-level look given the history here.
  *
- * UPDATE 2026-09-24 (f0605e3): Finding 35 (the nav/`#userBadge` overlap at 1280-1330px, described
- * below in its original form for context) is FIXED — `.view-nav` reverted to `flex-shrink: 0`, so
- * it can no longer be squeezed below its content's natural width. Confirmed live: "Expected to
- * fail, but passed" on both of its `test.fail` markers, now converted to normal tests, and the 4
- * previously-broken tests in `change-password.spec.ts` pass again too.
- *
- * But making `.view-nav` (and `.brand`, and `.header-actions`) ALL unconditionally
- * `flex-shrink: 0` — with `justify-content: space-between` and no wrapping — means the header's
- * total content must fit its mode's assumptions exactly, or the excess silently overflows
- * (`.app-header` has `overflow: visible` and is `position: sticky`, which for reasons not fully
- * root-caused on our end does NOT inflate `document.documentElement.scrollWidth` the way the
- * original Finding 29 did — this is why the existing "does the page overflow" sweep did not catch
- * it, and why the check below now measures each button's own bounding box directly instead). This
- * is Finding 36 (High), found this round: at **1141px-~1311px** and **1351px-~1505px** —
- * immediately above the `<=1140px` nav-compaction breakpoint and the `<=1350px` action-compaction
- * breakpoint, respectively — one side of the header keeps its compact/icon-only width while the
- * other suddenly needs its full-text width, and the combined total exceeds the viewport with
- * nothing able to give way. `#exportBtn`/`#importBtn`/`#logoutBtn`/the notification bell render
- * far outside the viewport (confirmed via direct measurement: import's right edge sits at a FIXED
- * ~1312px regardless of viewport width across most of the first band, and ~1507px across most of
- * the second — the content simply doesn't move until the viewport is wide enough to contain it).
- * A much smaller, same-mechanism band also exists at 768px-~784px, right at the mobile/tablet
- * breakpoint edge. This is now the fourth time in this engagement that a header-overflow fix has
- * left a gap at an untested breakpoint edge; see the report for why we're recommending a
- * structural fix (wrap/truncate) over a fifth patched breakpoint. `test.fail` markers below for
- * both large bands and the small one.
- *
- * Original Finding 35 description, for context on the now-fixed tests below: 06b91a1 added
- * unconditional `flex-shrink: 1; min-width: 0;` to `.view-nav`, which let it get squeezed below
- * its own content's natural width while `.header-actions` (protected by `flex-shrink: 0`) gave up
- * no space, so the nav buttons overflowed their own container and visually spilled under
- * `.header-actions`, specifically covering the Settings button, whose click was then intercepted
- * by `#userBadge`. Display-name-length-dependent — this suite's fixture default ('QA E2E User', 11
- * chars) triggered it; a short name could coincidentally leave the button's center clickable.
+ * Finding 34 (demo-mode content: generic "30m | 0m" durations, "+undefined pts" habit rows, and a
+ * seeded journal note that never reached the editor) was fixed in f0605e3 and stays fixed here.
  */
 
 test.describe('mobile bottom navigation (<=767px)', () => {
@@ -125,29 +96,27 @@ test.describe('mobile bottom navigation (<=767px)', () => {
   });
 });
 
-test.describe('desktop navigation (>=1024px, action labels visible at >=1351px)', () => {
+test.describe('desktop navigation (>=1024px; both icon-only until >=1511px)', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  // UPDATE (f0605e3): Breakpoint 0 widened from <=1279px to <=1350px, so 1280px is now inside the
-  // icon-only compact range for header ACTIONS (Export/Import/Logout) — this is an intentional
-  // consequence of that widening, not a regression; this test's expectation was updated to match.
-  // Nav-btn text (Schedule Grid/Habit Ledger/...) is unaffected — that's a separate, narrower
-  // <=1140px breakpoint, so full nav text is still expected at 1280px.
-  test('mobile bottom nav is hidden, desktop top nav visible with text; actions are icon-only', async ({
+  // UPDATE (e341984): both the nav (<=1315px) and action (<=1510px) breakpoints now cover 1280px,
+  // so both are icon-only here — an intentional consequence of the retuned breakpoints, not a
+  // regression. This test's expectations were updated to match (both were previously visible under
+  // older, narrower breakpoint values).
+  test('mobile bottom nav is hidden, desktop top nav is visible; nav text and action labels are icon-only', async ({
     page,
   }) => {
     await registerAndLoginViaUI(page);
     await expect(page.locator('#mobileBottomNav')).toBeHidden();
     await expect(page.locator('.app-header .view-nav')).toBeVisible();
-    await expect(page.locator('.nav-btn[data-view="grid"] .nav-btn-text')).toBeVisible();
+    await expect(page.locator('.nav-btn[data-view="grid"] .nav-btn-text')).toBeHidden();
     await expect(page.locator('#logoutBtn .btn-label')).toBeHidden();
   });
 
-  test('action labels reappear once the viewport clears the widened compact breakpoint (1360px)', async ({
-    page,
-  }) => {
+  test('nav text and action labels both reappear at a comfortably wide viewport (1600px)', async ({ page }) => {
     await registerAndLoginViaUI(page);
     await page.setViewportSize({ width: 1600, height: 800 });
+    await expect(page.locator('.nav-btn[data-view="grid"] .nav-btn-text')).toBeVisible();
     await expect(page.locator('#logoutBtn .btn-label')).toBeVisible();
   });
 
@@ -200,13 +169,12 @@ test.describe('FIXED (was Finding 35): nav no longer overlaps the user badge at 
   });
 });
 
-test.describe('KNOWN DEFECT (Finding 36, High): header-actions render off-screen at 1141-1311px and 1351-1505px', () => {
+test.describe('FIXED (was Finding 36): header-actions no longer render off-screen', () => {
   test.use({ viewport: { width: 1200, height: 800 } });
 
   test('the notification bell, Export, Import, and Logout are all within the viewport at 1200px', async ({
     page,
   }) => {
-    test.fail();
     await registerAndLoginViaUI(page);
     for (const sel of ['#notificationBellBtn', '#exportBtn', '#importBtn', '#logoutBtn']) {
       const box = await page.locator(sel).boundingBox();
@@ -214,22 +182,27 @@ test.describe('KNOWN DEFECT (Finding 36, High): header-actions render off-screen
     }
   });
 
-  test('same defect recurs at 1400px, just above the wider action-compaction breakpoint', async ({ page }) => {
-    test.fail();
+  test('the former second band (~1400px) is clean', async ({ page }) => {
     await registerAndLoginViaUI(page);
     await page.setViewportSize({ width: 1400, height: 800 });
     const box = await page.locator('#importBtn').boundingBox();
     expect(box && box.x + box.width).toBeLessThanOrEqual(1400);
   });
 
-  test('a small third instance recurs at 768-784px, right at the mobile/tablet breakpoint edge', async ({
-    page,
-  }) => {
-    test.fail();
+  test('the former small third band (~775px) is clean', async ({ page }) => {
     await registerAndLoginViaUI(page);
     await page.setViewportSize({ width: 775, height: 800 });
     const box = await page.locator('#importBtn').boundingBox();
     expect(box && box.x + box.width).toBeLessThanOrEqual(775);
+  });
+
+  test('real clicks succeed on Import at all three former band widths', async ({ page }) => {
+    await registerAndLoginViaUI(page);
+    for (const w of [1200, 1400, 775]) {
+      await page.setViewportSize({ width: w, height: 800 });
+      await page.waitForTimeout(60);
+      await page.click('#importBtn', { timeout: 4000 });
+    }
   });
 });
 
@@ -316,21 +289,20 @@ test.describe('no viewport width should hide a header control (regression guard)
   // viewport without ever inflating `document.documentElement.scrollWidth`. Bounding boxes on the
   // actual controls are what a real user's screen shows, so they're what this guard checks.
   //
-  // Deliberately excludes Finding 36's two known-bad bands (1141-1311px, 1351-1505px) and the
-  // small 768-784px band, each covered by their own dedicated test.fail above — a gap opening up
-  // anywhere else in this sweep is a genuine NEW regression, not a re-detection of Finding 36.
-  const widths = [
-    316, 320, 340, 400, 480, 560, 640, 720, 760, 788, 800, 880, 900, 960, 1016, 1023, 1024, 1060,
-    1100, 1140, 1320, 1340, 1350, 1510, 1520, 1600,
-  ];
+  // UPDATE (e341984): no known-bad windows remain — this is now a genuinely continuous sweep
+  // (every 8px from 316px to 1600px, ~161 widths) rather than a curated list of representative
+  // points. This class of bug has recurred FIVE times across FIVE consecutive commits, each one
+  // hiding in a narrow pixel range nobody happened to spot-check; a coarse, hand-picked width list
+  // has repeatedly proven not to be trustworthy for this specific defect, so this guard trades a
+  // few extra seconds of runtime for actually covering the range continuously.
   const controls = ['#notificationBellBtn', '#exportBtn', '#importBtn', '#logoutBtn'];
 
-  test('every header action control stays within the viewport across a wide sweep of widths', async ({
+  test('every header action control stays within the viewport across a continuous sweep of widths', async ({
     page,
   }) => {
     await registerAndLoginViaUI(page);
     const violations: string[] = [];
-    for (const w of widths) {
+    for (let w = 316; w <= 1600; w += 8) {
       await page.setViewportSize({ width: w, height: 900 });
       await page.waitForTimeout(60); // let any CSS transition on resize settle before measuring
       for (const sel of controls) {

@@ -414,6 +414,26 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   given this is the fourth consecutive round a header-overflow fix has relocated rather than closed
   the same underlying gap.
 
+  UPDATE 2026-09-26 (`e341984`), fourth retest: Finding 36 confirmed fixed — this time with the
+  requested structural approach. `src/js/app.js` gained `initHeaderLayoutManager()`, a
+  `ResizeObserver`-driven backstop that measures a button's live position against
+  `window.innerWidth` and applies `.actions-compact`/`.nav-compact`/`.brand-compact` classes with
+  hysteresis, layered on top of CSS breakpoints retuned wider (`<=1510px` actions, `<=1315px` nav,
+  new `<=800px` tablet tier). Verified with an exhaustive 322-width sweep (316–1600px, 4px steps):
+  zero off-screen controls anywhere, including at every breakpoint edge by name. The JS backstop's
+  own compact classes never actually engage anywhere in that sweep — the retuned CSS alone is
+  sufficient, meaning the backstop is currently dormant. That's worth knowing because it has a real
+  latent bug: `const rightmostBtn = logoutBtn || importBtn || ...` always resolves to `logoutBtn`
+  (never null once signed in), so the backstop would not reliably catch a future overflow whose
+  actual cause is `#importBtn` (the DOM's true rightmost `.header-actions` child) rather than
+  `#logoutBtn`. Not filed as a defect — nothing currently exercises this path — but flagged in the
+  spec file and report given how much of this engagement this exact class of bug has consumed.
+  `e2e/responsive-ui.spec.ts`'s general regression-guard sweep was widened from a curated list of
+  representative widths (needed while Finding 36 was open, to exclude its two known-bad bands) to a
+  genuinely continuous 8px-step sweep across the full 316–1600px range — a hand-picked list has now
+  missed this bug class multiple times, so only continuous coverage is trusted for it going
+  forward. See the 2026-09-26 retest-4 report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage
