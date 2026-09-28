@@ -33,6 +33,17 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-09-28-qa-post-release-v2.5.0.md](reports/2026-09-28-qa-post-release-v2.5.0.md) — first
+  review after `v2.5.0` went to production (2026-09-27), covering three later commits on `main`
+  (`2565f4b`): the new live NOW indicator **works** (Week/Day/Month, populated cells, midnight;
+  6 new tests, 200/200 checks twice), but the review found **a High defect that is live in production today (38)**: the
+  header layout manager oscillates between compact and expanded on an *idle* page for display names
+  longer than ~11 characters at widths from ~1520px (measured on the exact `v2.5.0` commit as well as
+  `main`) — the earlier "2 of 9" observation was this, not the timing race it was reported as, and
+  the report corrects that. Also: **39** Swagger UI is publicly reachable in production (already in
+  the dev team's own deploy log; now pinned by a test), **37** `/api/health` still says 2.4.0 while
+  `/api` says 2.5.0, and production ships the header badge "v2.4.1 Web" because the `v2.5.0` tag
+  predates the fix.
 - [2026-09-26-qa-ui-revamp-final-verification.md](reports/2026-09-26-qa-ui-revamp-final-verification.md)
   — final verification (`8ebf89a`) of the dev team's reply to the production-readiness review.
   **Still recommends promoting to production.** The cache-busting bump (`v=2.9.7`) is confirmed
@@ -215,6 +226,13 @@ registrations) was first dropped into the already-dense password-management batc
 passwords, resets — against the same shared budget): its later, desktop/tablet-viewport tests
 started reliably timing out waiting for `#app` after registration. Fixed by giving it its own
 `test:e2e:batch4` rather than rebalancing the password batch.
+
+**Update 2026-09-28 — five batches now, and balance by *total* auth calls, not registrations.**
+`e2e/now-indicator.spec.ts` (6 registrations) was first placed in batch 3 on the reasoning that batch 3
+had the fewest registrations. It failed at registration anyway, because the two password specs in that
+batch spend the shared 50-per-15-minutes budget on many non-registration calls (wrong passwords, resets).
+It now has its own `test:e2e:batch5`. When adding an e2e file, count every `/api/auth/*` request it (and its
+neighbours) will make, and put it where the total stays comfortably under 50.
 
 **Verifying `NODE_ENV=production`-only behavior** (error-message masking, and the removal of every
 route's fallback to the in-memory store on a DB failure — see commit 1be7769) needs two extra,

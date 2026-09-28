@@ -38,23 +38,14 @@ import { registerAndLoginViaUI } from './fixtures.js';
  * compacts the header — proving the fix targets the right element now.
  *
  * UPDATE 2026-09-26 (8ebf89a): the dev team's reply to the above observation added
- * `ResizeObserver.observe()` calls on `.header-actions` and `.view-nav` directly (previously only
- * `.app-header`, whose own box never changes size regardless of internal overflow, was observed),
- * intending to catch content-driven overflow with no accompanying window resize. Re-ran the
- * identical synthetic test (widen `#importBtn` only, dispatch nothing, wait) **9 times in a row**:
- * confirmed the underlying `ResizeObserver` genuinely does fire on `.header-actions` when its
- * content grows (verified with an independent observer of our own), but the app's own compaction
- * only actually engaged in **2 of 9 runs** — the other 7 left the header overflowing with no
- * compaction applied at all, despite identical setup each time. This is a real, reproducible race
- * condition, not a one-off flake: the observer fires, but `updateHeader()`'s own measurement
- * appears to sometimes run against a layout state that hasn't been fully committed yet. Not
- * root-caused further (this is a browser rendering-pipeline timing question, past what black-box
- * testing can pin down without instrumenting the app's own code). Still not filed as a blocking
- * defect: it only affects the synthetic, content-grows-without-a-resize scenario, which nothing in
- * the current app actually triggers, and it does NOT affect the real, thoroughly-confirmed scenario
- * this whole saga has been about (re-confirmed clean, again, via the same 322-width sweep on this
- * commit). But the dev reply's claim that this "resolves" the observation does not hold up under
- * repeated testing — it should be treated as a partial, unreliable mitigation, not a closed item.
+ * `ResizeObserver.observe()` calls on `.header-actions` and `.view-nav` directly. Re-running the
+ * synthetic test (widen `#importBtn` only, dispatch nothing) 9 times, compaction was still applied in
+ * only 2 of 9 runs, and QA reported that as "a race between the observer firing and `updateHeader()`
+ * reading fully-committed layout". **That explanation was wrong** — corrected 2026-09-28: the
+ * observer fires fine; what varies is which phase of a continuous compact/uncompact OSCILLATION
+ * (Finding 38, see the dedicated describe block near the end of this file) the sample lands in.
+ * The synthetic test wasn't showing an unreliable trigger, it was showing a header that never settles.
+ * Left here as a record of the misdiagnosis rather than silently rewritten.
  *
  * Finding 34 (demo-mode content: generic "30m | 0m" durations, "+undefined pts" habit rows, and a
  * seeded journal note that never reached the editor) was fixed in f0605e3 and stays fixed here.
@@ -320,15 +311,23 @@ test.describe('no viewport width should hide a header control (regression guard)
   test('every header action control stays within the viewport across a continuous sweep of widths', async ({
     page,
   }) => {
+    // ~161 widths; each step used to do 4 separate locator.boundingBox() round-trips (~650 traced
+    // actions) which sat uncomfortably close to the 45s default and started timing out when the
+    // machine was slow (2026-09-28). One evaluate() per width does the same measurement in a single
+    // round-trip, and the explicit timeout gives real headroom.
+    test.setTimeout(120_000);
     await registerAndLoginViaUI(page);
     const violations: string[] = [];
     for (let w = 316; w <= 1600; w += 8) {
       await page.setViewportSize({ width: w, height: 900 });
       await page.waitForTimeout(60); // let any CSS transition on resize settle before measuring
-      for (const sel of controls) {
-        const box = await page.locator(sel).boundingBox();
-        if (box && box.x + box.width > w + 0.5) violations.push(`${sel}@width=${w}`);
-      }
+      const offscreen = await page.evaluate((selectors) => {
+        return selectors.filter((sel) => {
+          const el = document.querySelector(sel);
+          return !!el && el.getBoundingClientRect().right > window.innerWidth + 0.5;
+        });
+      }, controls);
+      for (const sel of offscreen) violations.push(`${sel}@width=${w}`);
     }
     expect(violations, `offscreen controls found: ${violations.join(', ')}`).toEqual([]);
   });
@@ -406,5 +405,80 @@ test.describe('demo mode', () => {
     await page.waitForTimeout(2000);
     await expect(page.locator('#app')).toBeVisible();
     expect(unauthorized).toEqual([]);
+  });
+});
+
+/**
+ * Added 2026-09-28 for commit 2565f4b / the v2.5.0 production-readiness review.
+ *
+ * KNOWN DEFECT (Finding 38, High) — the header layout manager (`initHeaderLayoutManager()`,
+ * `src/js/app.js`) oscillates between compact and uncompacted on an idle page at wide-desktop
+ * widths whenever the signed-in display name is longer than the 11 characters this suite's fixture
+ * used for five rounds (which is exactly why nothing caught it). Root cause, from the source: the
+ * "release" branch un-compacts purely by viewport width (`windowWidth >= 1520` for actions, `>= 1320`
+ * for nav) WITHOUT checking whether the uncompacted layout actually fits. With a long-enough name the
+ * uncompacted header overflows (> viewport); the manager compacts it; it now fits; the next
+ * ResizeObserver callback sees "not overflowing" and releases it by width; it overflows again — a
+ * loop that runs continuously with the user doing nothing (~22-25 class toggles/second measured).
+ * User-visible effect: the Logout/Export/Import text labels strobe on and off, and the rightmost
+ * buttons repeatedly jump off-screen. Measured: 16-char name → strobes at 1520px; 28+ chars at 1600px;
+ * 44 chars at 1700px; a normal 11-char name never does. Reproduced on the exact production commit
+ * (v2.5.0 / 514bd42) as well as on the latest main (which added a requestAnimationFrame debounce that
+ * does not change the outcome). The earlier "compaction engages in only 2-3 of 9 runs" observation from
+ * synthetic content-injection testing was this same oscillation — the state sampled was just whichever
+ * phase of the loop happened to be on screen.
+ *
+ * `test.fail()` asserts the CORRECT behaviour (header stable when idle), passes while the bug exists,
+ * and flips loudly once fixed — convert to normal tests then.
+ */
+test.describe('KNOWN DEFECT (Finding 38, High): header oscillates when the display name is not short', () => {
+  async function headerClassChangesWhileIdle(page: import('@playwright/test').Page, ms: number) {
+    return page.evaluate(
+      (duration) =>
+        new Promise<number>((resolve) => {
+          const header = document.querySelector('.app-header')!;
+          let n = 0;
+          const mo = new MutationObserver(() => n++);
+          mo.observe(header, { attributes: true, attributeFilter: ['class'] });
+          setTimeout(() => {
+            mo.disconnect();
+            resolve(n);
+          }, duration);
+        }),
+      ms,
+    );
+  }
+
+  test.describe('16-character name at 1536px (a common 125%-scaled laptop viewport)', () => {
+    test.use({ viewport: { width: 1536, height: 864 } });
+
+    test('the header class list is stable while the user does nothing', async ({ page }) => {
+      test.fail();
+      await registerAndLoginViaUI(page, { displayName: 'Jaisankar Joseph' });
+      await page.waitForTimeout(1500); // let any initial settling finish
+      expect(await headerClassChangesWhileIdle(page, 1200)).toBe(0);
+    });
+  });
+
+  test.describe('34-character name at 1600px', () => {
+    test.use({ viewport: { width: 1600, height: 900 } });
+
+    test('the header class list is stable while the user does nothing', async ({ page }) => {
+      test.fail();
+      await registerAndLoginViaUI(page, { displayName: 'Bartholomew Featherstonehaugh Smyth' });
+      await page.waitForTimeout(1500);
+      expect(await headerClassChangesWhileIdle(page, 1200)).toBe(0);
+    });
+  });
+});
+
+test.describe('version badge and API version agree', () => {
+  // Finding 32's fix made the header badge non-stale at the time; this guards the general class
+  // ("badge shows an old release number") by comparing it to what the API itself reports. The
+  // production tag v2.5.0 shipped with "v2.4.1 Web" here; main has since corrected it.
+  test('the header badge shows "v<API root version> Web"', async ({ page }) => {
+    await registerAndLoginViaUI(page);
+    const root = await (await page.request.get('/api/')).json();
+    await expect(page.locator('.brand-text .badge')).toHaveText(`v${root.version} Web`);
   });
 });

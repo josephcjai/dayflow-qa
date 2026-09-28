@@ -468,6 +468,22 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   under its "Next Steps" does not exist on the remote yet. Overall recommendation stands: proceed
   with the production promotion. See the 2026-09-26 final-verification report.
 
+  UPDATE 2026-09-28 (`2565f4b`), first review after `v2.5.0` reached production: added
+  `e2e/now-indicator.spec.ts` (6 tests, own `test:e2e:batch5`) for the live NOW indicator, driven by
+  Playwright's clock control (`page.clock.install` + `fastForward`) so time can be advanced deterministically
+  — covers Week/Day/Month, populated vs empty cells, scroll preservation, parity of the vacated cell with an
+  untouched neighbour, and midnight rollover. Also found and pinned three defects: **38 (High, live in
+  production)** — the header layout manager oscillates compact/expanded on an idle page for display names
+  longer than ~11 characters at ~1520px+ (its "release" branch un-compacts by viewport width without checking
+  the expanded header fits); this was the real cause of the "2 of 9" observation earlier reported as a timing
+  race, and the correction is recorded in `e2e/responsive-ui.spec.ts`. **39 (Medium)** — Swagger UI reachable
+  anonymously under `NODE_ENV=production` (`prodcheck/15`, `it.fails`; already in the dev team's own deploy log).
+  **37 (Low)** — `/api/health` reports 2.4.0 while `/api` reports 2.5.0 (`api/14`, `it.fails`). The E2E
+  registration fixture (`e2e/fixtures.ts`) now takes an optional `displayName`, because its fixed 11-character
+  default masked Finding 38 for five rounds — header-layout tests should use a realistic longer name. The
+  continuous-width sweep guard now measures once per width and has a 120s timeout after it started timing out on
+  a slow machine. Batching lesson repeated (README): balance batches by total auth calls, not registrations.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage

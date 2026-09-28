@@ -46,9 +46,23 @@ describe('Production hardening — Helmet, 404 fallback, health check, payload l
     expect(res.status).toBe(413);
   });
 
+  // UPDATE 2026-09-28 (2565f4b): the root endpoint's version was deliberately bumped 2.4.0 -> 2.5.0
+  // alongside the v2.5.0 release, so this hard-coded expectation was updated to match (an expected
+  // consequence of an intentional change, not a regression). The health endpoint was NOT bumped —
+  // see the known-defect marker below.
   it('the base info endpoint reflects the new version and the Google auth endpoint', async () => {
     const res = await api.get('');
-    expect(res.body.version).toBe('2.4.0');
+    expect(res.body.version).toBe('2.5.0');
     expect(res.body.endpoints.auth).toMatch(/POST \/google/);
+  });
+
+  // KNOWN DEFECT (Finding 37, Low): server.ts reports the service version in two places and only one
+  // was bumped for v2.5.0 — `GET /api` says "2.5.0" while `GET /api/health` still says "2.4.0". This
+  // asserts the CORRECT behaviour (both agree), passes while the bug exists, and will flip loudly
+  // ("expected to fail but passed" -> convert to a normal `it`) once the health string is bumped.
+  it.fails('the health endpoint and the base info endpoint report the same service version (Finding 37)', async () => {
+    const root = await api.get('');
+    const health = await api.get('/health');
+    expect(health.body.version).toBe(root.body.version);
   });
 });
