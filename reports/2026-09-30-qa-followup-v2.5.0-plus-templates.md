@@ -23,15 +23,16 @@ same shape of bug that caused real user-reported pain last time. Details, eviden
 
 ## Summary of results
 
-**Regular suite: 234 checks passing** (127 API + 107 E2E across 7 batches), run twice with identical
-results, with 4 known-defect markers (Finding 40, Finding 41 ×3 — each asserts the correct behaviour and
-will flip loudly when fixed). **Production-mode suite: 14/14.** `contract:check` and `schema:check` clean.
-Cache-busting: `?v=2.9.13` applied to all 38 references, none stale.
+**Regular suite: 211 checks passing** (127 API + 84 E2E across 8 batches), run twice with identical
+results, with 5 known-defect markers (Finding 40, Finding 41 ×3, Finding 42 — each asserts the correct
+behaviour and will flip loudly when fixed). **Production-mode suite: 14/14.** `contract:check` and
+`schema:check` clean. Cache-busting: `?v=2.9.13` applied to all 38 references, none stale.
 
 | # | Item | Severity | Verdict |
 |---|---|---|---|
 | **41** | Grid quick-edit save paths show success and silently lose data on failure | **High** | ❌ **New — open** |
 | **40** | Compacted header never releases once `nav-compact` engages, at any width | **High** | ❌ **New — open** |
+| **42** | Deleting a day template uses a native browser dialog, not the app theme | Low | ❌ **New — open** |
 | **38** | Header oscillates when the display name isn't short | High | ✅ **Fixed, confirmed live** |
 | **39** | Swagger UI publicly reachable in production | Medium | ✅ **Fixed, confirmed live** |
 | **37** | `GET /api/health` and `GET /api` report different versions | Low | ✅ **Fixed, confirmed live** |
@@ -174,13 +175,48 @@ slots.
 - **Clearly communicated** — a rarity worth calling out. The apply modal shows an in-modal banner stating
   the rule in plain language, plus a live per-slot preview tagged "Will Apply" or "Kept (Occupied)", and a
   summary stats line. A user doesn't have to guess what will happen before committing.
-- **Create/edit/delete** all functioned correctly through the Settings UI.
+- **Create/edit/delete all functionally correct** through the Settings UI — but see Finding 42 below:
+  delete works, it just doesn't look like the rest of the app while doing it.
 - **Not a filed defect, but worth knowing:** like all settings, templates are stored in `localStorage`
   only — never synced to the server. This is pre-existing, unchanged behaviour for the whole settings
   system, but a user who invests time building several custom templates and then switches devices or clears
   browser storage loses them with no warning. Worth a product decision on whether templates in particular
   (as opposed to e.g. date-format preference) deserve server-side sync, given the greater investment users
   are likely to put into them.
+
+## Finding 42 (Low, New) — Deleting a day template uses a native browser dialog, not the app's theme
+
+**Where:** `src/js/settings.js`, the `.delete-day-template-btn` click handler.
+
+**What a user sees.** Click the 🗑️ button on any day template in Settings, and the browser's own unstyled
+`confirm()` dialog appears — plain OS chrome, no dark theme, no icon, none of the app's styling:
+
+```js
+if (confirm(`Are you sure you want to delete the template "${tmpl?.name || 'this template'}"?`)) {
+  deleteDayTemplate(id);
+}
+```
+
+This is the odd one out. Every *other* delete action in the app — delete preset action, delete habit log
+entry, delete note sheet, delete priority goal — uses the app's own themed modal pattern: a warning icon, a
+heading, an explanatory paragraph, and "Keep X" / "Yes, Delete X" buttons styled to match the rest of the
+UI. Day Templates is the only delete flow that falls back to the browser's native dialog instead.
+
+**Confirmed live** via Playwright's `page.on('dialog', ...)` handler, which fires only for native
+`alert`/`confirm`/`prompt` dialogs and is never invoked for an in-page HTML/CSS modal — it fired on this
+click, conclusively showing this is a real native dialog and not a themed one that merely looks plain.
+
+**Impact.** Purely a consistency/polish issue, not a functional one — deletion works correctly either way,
+and there's no data-loss or usability-blocking risk (if anything, a native `confirm()` is a safe, familiar
+pattern). Filed as Low severity for that reason. It's included because it's a visible, easily-noticed
+inconsistency in an otherwise carefully polished feature — see the Day Templates section above, which
+praises this same feature's UI for clearly communicating the Least Priority Rule.
+
+**Suggested fix direction.** Give Day Templates its own themed "Delete Template?" confirmation modal,
+following the exact pattern already used for the other four delete flows in the app.
+
+**Coverage added.** New `test.fail()` marker in `e2e/day-templates.spec.ts` asserting no native dialog
+fires on delete — flips loudly once fixed.
 
 ## Grid quick status actions and inline editing (`a718312`): happy path works well
 
@@ -245,6 +281,18 @@ feature that layers quick actions onto an existing click target, avoided cleanly
   otherwise-identical runs disagreed on the title-edit test). The defect these tests exist to catch is data
   loss on reload, which is deterministic — removed the toast-wording assertion and kept only that, and the
   file has since been stable across four consecutive runs.
+- **Day Templates had no permanent test coverage until asked about it directly.** The "Least Priority Rule"
+  verification and a delete-flow check were both done live during the initial pass, but only in throwaway
+  scripts deleted immediately afterward, per this project's convention for one-off exploration — the report
+  claimed "Create/edit/delete all functioned correctly" based on a *functional* check (does delete remove
+  the template) without a dedicated visual/theme-consistency pass, and without cross-checking it against the
+  app's own established pattern for delete confirmations elsewhere. Finding 42 (the native `confirm()`
+  dialog) was only caught when asked directly whether delete matched the theme. Fixed on both counts: added
+  a permanent `e2e/day-templates.spec.ts` (own `test:e2e:batch8`) with a normal test for the Least Priority
+  Rule and a `test.fail()` marker for Finding 42, both stable across two runs. Recorded here because it's a
+  gap in this round's own process, not just a new product finding — a "positive" verification is only as
+  good as what it actually checked, and functional correctness is not the same thing as matching the app's
+  own established UI conventions.
 
 ## Method
 
@@ -260,4 +308,8 @@ confirmed it empirically with network interception on all three paths rather tha
 match alone. The rate-limiter housekeeping issue was root-caused by reading nginx's own access log during a
 live, monitored run rather than re-deriving expected behaviour from source reading a second time — the
 first source-reading pass (counting `registerAndLoginViaUI` call sites) undercounted by exactly half, and
-only direct measurement caught it.
+only direct measurement caught it. Finding 42 came from being asked directly whether a specific control
+matched the app's theme, which is a useful prompt in general: a "verified working" note in a report is only
+as strong as the specific properties it checked, and it's worth periodically asking about properties that
+weren't the focus of the original pass (visual consistency, in this case) rather than assuming "functions
+correctly" already covers them.

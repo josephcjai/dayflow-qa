@@ -41,11 +41,14 @@ suggestions for whatever the suite turned up on a given run.
   fixing for Notes, reintroduced fresh; **40** — Finding 38's own fix has a narrower defect where a
   compacted header can get stuck compact forever at any width, because the edge it measures for
   release sits in a `justify-content: space-between` row that keeps it pinned near the viewport edge
-  regardless of window width. Day Templates (new reusable-schedule feature) tested positively — the
-  "Least Priority Rule" is correctly implemented and clearly communicated in the UI. Also: a rate-
-  limiter housekeeping lesson (a registration actually costs 2 auth-budget attempts, not 1, because
-  `GET /api/auth/config` fires on every app load) that had let one E2E file quietly reach exactly the
-  50-attempt edge; fixed by splitting it into a 7th batch. 234/234 checks twice, 14/14 production-mode.
+  regardless of window width. One new Low finding, added after being asked directly whether it matched
+  the app's theme: **42** — deleting a day template uses the browser's native `confirm()` dialog, the
+  only delete flow in the app that doesn't use the themed modal every other delete action uses. Day
+  Templates otherwise tested positively — the "Least Priority Rule" is correctly implemented and
+  clearly communicated in the UI. Also: a rate-limiter housekeeping lesson (a registration actually
+  costs 2 auth-budget attempts, not 1, because `GET /api/auth/config` fires on every app load) that had
+  let one E2E file quietly reach exactly the 50-attempt edge; fixed by splitting it into a 7th batch.
+  211/211 checks twice, 14/14 production-mode.
 - [2026-09-28-qa-post-release-v2.5.0.md](reports/2026-09-28-qa-post-release-v2.5.0.md) — first
   review after `v2.5.0` went to production (2026-09-27), covering three later commits on `main`
   (`2565f4b`): the new live NOW indicator **works** (Week/Day/Month, populated cells, midnight;

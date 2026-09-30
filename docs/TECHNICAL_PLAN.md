@@ -515,7 +515,13 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   markers for Finding 41. Day Templates (new Settings CRUD + apply-to-day flow) tested positively: the
   "Least Priority Rule" (never overwrite an occupied slot) is correctly implemented and clearly
   communicated in the UI (banner + live per-slot preview + stats); not filed as a defect, but templates are
-  `localStorage`-only like all settings, never synced to the server. Suite-housekeeping finding, not a
+  `localStorage`-only like all settings, never synced to the server. **42 (Low, added after being asked
+  directly whether delete matched the app's theme)** — deleting a day template uses the browser's native
+  `confirm()` dialog (`settings.js`), the only delete flow in the app that doesn't use the themed modal
+  every other delete action (preset action, habit log entry, note sheet, priority goal) uses; confirmed via
+  `page.on('dialog')`, which only fires for native dialogs. New permanent `e2e/day-templates.spec.ts` (own
+  `test:e2e:batch8`) — a normal test for the Least Priority Rule (previously only verified in a throwaway
+  script) plus a `test.fail()` marker for Finding 42. Suite-housekeeping finding, not a
   product defect: the shared auth rate limiter also gates `GET /api/auth/config` (fired on every app load
   by `setupGoogleAuth()`), so a registration costs 2 attempts against the 50-per-15-min budget, not 1 —
   see the "e2e rate-limit budget" section above; fixed by splitting header/version tests into their own
