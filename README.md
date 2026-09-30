@@ -33,6 +33,17 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-09-30-qa-retest-findings-40-41-42.md](reports/2026-09-30-qa-retest-findings-40-41-42.md) — same-day
+  retest of dev's fix (`d4fd8ef`) for all three findings from the follow-up report below. **All three
+  confirmed fixed live: Finding 40** (header release now measures real slack — brand/nav/actions widths
+  vs. available space — instead of the `space-between`-pinned edge); **Finding 41** (quick-edit saves now
+  `await` before toasting, track unconfirmed saves in a persisted `pendingSlotSaves` map, and the
+  reload-time sync merges pending edits over stale server data and auto-retries them — the same durable
+  pattern used for the Notes save-behaviour fix); **Finding 42** (delete-template now opens a themed modal
+  matching the app's other four delete confirmations). Also caught and covered a bonus fix in the same
+  commit: an `alert()` in empty-template-name validation, the identical native-dialog anti-pattern as
+  Finding 42, also replaced with a themed toast. All `test.fail()` markers converted to normal tests;
+  212/212 checks twice, 14/14 production-mode, zero known defects remaining from this thread.
 - [2026-09-30-qa-followup-v2.5.0-plus-templates.md](reports/2026-09-30-qa-followup-v2.5.0-plus-templates.md)
   — follow-up covering three new commits (`6594984`): **Findings 37, 38, 39 all confirmed fixed live.**
   Two new High findings: **41** — the new grid quick status/inline-editing save paths

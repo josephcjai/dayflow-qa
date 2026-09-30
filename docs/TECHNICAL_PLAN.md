@@ -525,7 +525,27 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   product defect: the shared auth rate limiter also gates `GET /api/auth/config` (fired on every app load
   by `setupGoogleAuth()`), so a registration costs 2 attempts against the 50-per-15-min budget, not 1 —
   see the "e2e rate-limit budget" section above; fixed by splitting header/version tests into their own
-  `e2e/header-layout.spec.ts` / `test:e2e:batch7` (seven batches total now). See the 2026-09-30 report.
+  `e2e/header-layout.spec.ts` / `test:e2e:batch7` (eight batches total, with `test:e2e:batch8` for the new
+  `e2e/day-templates.spec.ts`). See the 2026-09-30 follow-up report.
+
+  UPDATE 2026-09-30 (`d4fd8ef`), same-day retest: dev shipped a fix for all three findings above in one
+  commit. **All three confirmed fixed live**, and all `test.fail()` markers converted to normal tests —
+  zero known defects remain from this thread. **40**: the release branch now measures real slack
+  (`availableWidth - (brandWidth + navWidth + actionsWidth)`, each via `getBoundingClientRect()`) instead
+  of the `space-between`-pinned edge; confirmed compact-then-widen (1620px→1900px) now releases correctly
+  (the original 1350px repro width stopped compacting this name at all under the fixed build's corrected
+  math — re-swept widths to find one that still reproduces compaction, then verified the release). **41**:
+  a thorough fix mirroring the Notes save-behaviour pattern — all three quick-edit saves (plus the original
+  full-modal save in `modal.js`, which had the same latent gap) now `await` before toasting, a new
+  `pendingSlotSaves` map (persisted to its own `localStorage` key) tracks unconfirmed saves, and
+  `syncWeekDataWithApi()`'s reload-time sync merges pending edits over stale server data and auto-retries
+  them; a failed save now shows a warning toast instead of a false success. **42**: delete-template opens a
+  new `#deleteDayTemplateConfirmModal` matching the app's other four delete-confirmation modals exactly;
+  extended the retest past the original repro to also verify Cancel and Confirm both work correctly, not
+  just that no native dialog fires. Bonus fix caught while re-reading the diff, not separately filed: the
+  empty-template-name validation's `alert()` (the same native-dialog anti-pattern as Finding 42) is now a
+  themed toast — given a permanent test since it's new, real behavior from this commit. 212/212 checks
+  twice, 14/14 production-mode. See the 2026-09-30 retest report.
 
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),

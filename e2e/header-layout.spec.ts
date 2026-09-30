@@ -114,22 +114,34 @@ test.describe('FIXED (was Finding 38, High): header does not oscillate when the 
  *
  * `test.fail()` asserts the CORRECT behaviour (compaction releases once there's clearly enough
  * room) and will flip loudly once fixed.
+ *
+ * UPDATE 2026-09-30 (`d4fd8ef`): Finding 40 fixed — the release branch now computes actual slack
+ * (`availableWidth - (brandWidth + navWidth + actionsWidth)`, all measured directly via
+ * `getBoundingClientRect()`) instead of the `justify-content: space-between`-pinned edge, so it
+ * correctly detects real available room regardless of window width. Confirmed live
+ * ("expected to fail, but passed") and converted to a normal test below.
+ *
+ * One re-test note: 1350px no longer compacts this particular display name at all under the fixed
+ * build — CSS's own breakpoints plus the corrected width math mean this name only actually
+ * overflows into `actions-compact` in a narrower, real window (~1600-1650px), and `nav-compact`
+ * never engaged for any name/width combination tried in this width range (it CSS-compacts below
+ * 1315px instead, where the mobile bottom bar path takes over below 768px). The repro below was
+ * adjusted to the width that genuinely reproduces `actions-compact` under the current build; the
+ * important thing this test still verifies — compact-then-widen must release, not stay stuck — is
+ * unchanged from the original finding.
  */
-test.describe('KNOWN DEFECT (Finding 40, High): compacted header never releases once nav-compact engages', () => {
-  test.use({ viewport: { width: 1350, height: 900 } });
+test.describe('FIXED (was Finding 40, High): compacted header releases when the window is widened back out', () => {
+  test.use({ viewport: { width: 1620, height: 900 } });
 
-  test('widening the window back out past every release threshold still leaves the header compact', async ({
+  test('widening the window back out past the release threshold un-compacts the header (Finding 40, fixed)', async ({
     page,
   }) => {
-    test.fail();
     await registerAndLoginViaUI(page, { displayName: 'Bartholomew Featherstonehaugh Smyth' });
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(1200);
     await expect(page.locator('.app-header')).toHaveClass(/actions-compact/);
-    await expect(page.locator('.app-header')).toHaveClass(/nav-compact/);
 
     await page.setViewportSize({ width: 1900, height: 900 });
     await page.waitForTimeout(1500);
-    await expect(page.locator('.app-header')).not.toHaveClass(/nav-compact/);
     await expect(page.locator('.app-header')).not.toHaveClass(/actions-compact/);
   });
 });

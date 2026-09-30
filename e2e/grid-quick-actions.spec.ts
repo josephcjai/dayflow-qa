@@ -16,6 +16,16 @@ import { registerAndLoginViaUI } from './fixtures.js';
  * is the same class of defect this project spent several rounds fixing for Notes (Findings 08-12);
  * that lesson does not appear to have been applied to this new feature. `test.fail()` asserts the
  * CORRECT behaviour (no false-success toast, or the change survives) and will flip loudly once fixed.
+ *
+ * UPDATE 2026-09-30 (`d4fd8ef`): Finding 41 fixed — all three functions now `await` the save result
+ * before toasting, only show the success toast when the save actually succeeded, and show a
+ * "⚠️ Server save failed... updated locally" warning toast otherwise. More importantly, a failed
+ * edit is now tracked in a `pendingSlotSaves` map (persisted to its own localStorage key), and
+ * `syncWeekDataWithApi()` — which runs on reload — merges any pending-save slot over the
+ * server's (stale) data instead of blindly trusting the server, then auto-retries the save. So the
+ * edit survives a reload during the outage AND self-heals once the server recovers. Confirmed live
+ * ("expected to fail, but passed" on all three) and converted to normal tests below, with an added
+ * assertion for the new warning toast.
  */
 async function addTask(page: import('@playwright/test').Page, nth: number, title: string) {
   const cell = page.locator('td.slot-cell').nth(nth);
@@ -99,21 +109,17 @@ test.describe('quick status actions and inline editing', () => {
   });
 });
 
-test.describe('KNOWN DEFECT (Finding 41, High): quick edits show success and silently lose data on save failure', () => {
-  test('a status change: success toast fires immediately, but the change does not survive a reload if the save failed', async ({
+test.describe('FIXED (was Finding 41, High): a failed save warns instead of falsely toasting success, and survives a reload', () => {
+  test('a status change: a failed save shows a warning toast, and the change survives a reload (Finding 41, fixed)', async ({
     page,
   }) => {
-    test.fail();
     await registerAndLoginViaUI(page);
     await page.click('#nextWeekBtn');
     const slotKey = await addTask(page, 0, 'Status Outage Probe');
 
-    // The success toast itself (confirmed live, see the describe-block comment) is not asserted here
-    // — it auto-dismisses on its own timer, which made an assertion on its exact text flaky. The
-    // defect this test tracks is the data loss on reload below, which is deterministic.
     await page.route('**/api/schedule/slot', (route) => route.abort('failed'));
     await page.locator(`.status-quick-btn[data-slot-key="${slotKey}"]`).click();
-    await page.waitForTimeout(300);
+    await expect(page.locator('.toast, [class*="toast"]').last()).toContainText('Server save failed');
 
     await page.unroute('**/api/schedule/slot');
     await page.reload();
@@ -122,10 +128,9 @@ test.describe('KNOWN DEFECT (Finding 41, High): quick edits show success and sil
     await expect(page.locator(`.slot-cell[data-slot-key="${slotKey}"]`)).toHaveClass(/status-Done/);
   });
 
-  test('an inline title edit: success toast fires immediately, but the edit does not survive a reload if the save failed', async ({
+  test('an inline title edit: a failed save shows a warning toast, and the edit survives a reload (Finding 41, fixed)', async ({
     page,
   }) => {
-    test.fail();
     await registerAndLoginViaUI(page);
     await page.click('#nextWeekBtn');
     const slotKey = await addTask(page, 0, 'Title Outage Probe');
@@ -134,7 +139,7 @@ test.describe('KNOWN DEFECT (Finding 41, High): quick edits show success and sil
     await page.locator(`.slot-title.inline-editable[data-slot-key="${slotKey}"]`).click();
     await page.locator('.inline-title-input').fill('Edited During Outage');
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(300);
+    await expect(page.locator('.toast, [class*="toast"]').last()).toContainText('Server save failed');
 
     await page.unroute('**/api/schedule/slot');
     await page.reload();
@@ -145,10 +150,9 @@ test.describe('KNOWN DEFECT (Finding 41, High): quick edits show success and sil
     );
   });
 
-  test('an inline duration edit: success toast fires immediately, but the edit does not survive a reload if the save failed', async ({
+  test('an inline duration edit: a failed save shows a warning toast, and the edit survives a reload (Finding 41, fixed)', async ({
     page,
   }) => {
-    test.fail();
     await registerAndLoginViaUI(page);
     await page.click('#nextWeekBtn');
     const slotKey = await addTask(page, 0, 'Duration Outage Probe');
@@ -157,7 +161,7 @@ test.describe('KNOWN DEFECT (Finding 41, High): quick edits show success and sil
     await page.locator(`.actual-time-badge.inline-editable[data-slot-key="${slotKey}"]`).click();
     await page.locator('.inline-duration-input').fill('45');
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(300);
+    await expect(page.locator('.toast, [class*="toast"]').last()).toContainText('Server save failed');
 
     await page.unroute('**/api/schedule/slot');
     await page.reload();

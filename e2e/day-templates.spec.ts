@@ -8,6 +8,9 @@ import { registerAndLoginViaUI } from './fixtures.js';
  * check were both done live but only in throwaway scripts, never captured as a permanent regression
  * test. Added retroactively after being asked directly whether delete-template matched the app's
  * theme.
+ *
+ * UPDATE 2026-09-30 (`d4fd8ef`): dev shipped a same-day fix for Finding 42 (see below) plus a bonus
+ * fix to the empty-template-name validation that used the identical native-`alert()` anti-pattern.
  */
 
 async function openSettings(page: import('@playwright/test').Page) {
@@ -68,10 +71,17 @@ test.describe('day templates — apply respects the Least Priority Rule', () => 
  *
  * `test.fail()` asserts the CORRECT behaviour (no native dialog; a themed modal instead) and will
  * flip loudly once fixed.
+ *
+ * UPDATE 2026-09-30 (`d4fd8ef`): Finding 42 fixed — `.delete-day-template-btn` now opens a new
+ * `#deleteDayTemplateConfirmModal`, styled identically to the app's other four delete-confirmation
+ * modals ("Keep Template" / "Yes, Delete Template", same `.modal-card-confirm` markup). Confirmed
+ * live (no `dialog` event fires; the themed modal appears instead) and converted to a normal test
+ * below, extended to also exercise Cancel (keeps the template) and Confirm (deletes it).
  */
-test.describe('KNOWN DEFECT (Finding 42, Low): deleting a day template uses a native browser dialog, not the app theme', () => {
-  test('delete does not fall back to a native confirm() dialog', async ({ page }) => {
-    test.fail();
+test.describe('FIXED (was Finding 42, Low): deleting a day template uses the app’s themed modal', () => {
+  test('delete opens the themed confirm modal, not a native dialog; Cancel keeps it, Confirm deletes it (Finding 42, fixed)', async ({
+    page,
+  }) => {
     await registerAndLoginViaUI(page);
     await openSettings(page);
 
@@ -81,8 +91,58 @@ test.describe('KNOWN DEFECT (Finding 42, Low): deleting a day template uses a na
       await dialog.dismiss();
     });
 
+    const firstTemplateName = await page
+      .locator('#settingsDayTemplatesList .delete-day-template-btn')
+      .first()
+      .getAttribute('data-template-id');
+    if (!firstTemplateName) throw new Error('no day template found to delete');
+
     await page.locator('.delete-day-template-btn').first().click();
-    await page.waitForTimeout(300);
+    await expect(page.locator('#deleteDayTemplateConfirmModal')).toHaveClass(/active/);
+    expect(nativeDialogFired).toBe(false);
+
+    // Cancel must keep the template.
+    await page.click('#cancelDeleteDayTemplateBtn');
+    await expect(page.locator('#deleteDayTemplateConfirmModal')).not.toHaveClass(/active/);
+    await expect(
+      page.locator(`.delete-day-template-btn[data-template-id="${firstTemplateName}"]`),
+    ).toBeVisible();
+
+    // Confirm must actually delete it, with a toast (not another native dialog).
+    await page.locator(`.delete-day-template-btn[data-template-id="${firstTemplateName}"]`).click();
+    await page.click('#confirmDeleteDayTemplateBtn');
+    await expect(page.locator('#deleteDayTemplateConfirmModal')).not.toHaveClass(/active/);
+    await expect(
+      page.locator(`.delete-day-template-btn[data-template-id="${firstTemplateName}"]`),
+    ).toHaveCount(0);
+    await expect(page.locator('.toast, [class*="toast"]').last()).toContainText('Deleted template');
+    expect(nativeDialogFired).toBe(false);
+  });
+});
+
+/**
+ * UPDATE 2026-09-30 (`d4fd8ef`), a bonus fix noticed in the same commit while re-testing Finding 42:
+ * saving a new template with an empty name previously used `alert(...)` (the same native-dialog
+ * anti-pattern as Finding 42); it now shows a themed error toast instead. Not a separately filed
+ * finding — same commit, same pattern, worth a permanent regression check now that it's fixed.
+ */
+test.describe('day templates — validation', () => {
+  test('saving a new template with an empty name shows a toast, not a native alert', async ({ page }) => {
+    await registerAndLoginViaUI(page);
+    await openSettings(page);
+
+    let nativeDialogFired = false;
+    page.on('dialog', async (dialog) => {
+      nativeDialogFired = true;
+      await dialog.dismiss();
+    });
+
+    await page.click('#createDayTemplateBtn');
+    await expect(page.locator('#dayTemplateEditModal')).toHaveClass(/active/);
+    await page.click('#saveDayTemplateConfirmBtn'); // name left empty
+    await expect(page.locator('.toast, [class*="toast"]').last()).toContainText(
+      'Please enter a template name',
+    );
     expect(nativeDialogFired).toBe(false);
   });
 });
