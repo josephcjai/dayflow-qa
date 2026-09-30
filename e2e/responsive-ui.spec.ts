@@ -408,77 +408,9 @@ test.describe('demo mode', () => {
   });
 });
 
-/**
- * Added 2026-09-28 for commit 2565f4b / the v2.5.0 production-readiness review.
- *
- * KNOWN DEFECT (Finding 38, High) — the header layout manager (`initHeaderLayoutManager()`,
- * `src/js/app.js`) oscillates between compact and uncompacted on an idle page at wide-desktop
- * widths whenever the signed-in display name is longer than the 11 characters this suite's fixture
- * used for five rounds (which is exactly why nothing caught it). Root cause, from the source: the
- * "release" branch un-compacts purely by viewport width (`windowWidth >= 1520` for actions, `>= 1320`
- * for nav) WITHOUT checking whether the uncompacted layout actually fits. With a long-enough name the
- * uncompacted header overflows (> viewport); the manager compacts it; it now fits; the next
- * ResizeObserver callback sees "not overflowing" and releases it by width; it overflows again — a
- * loop that runs continuously with the user doing nothing (~22-25 class toggles/second measured).
- * User-visible effect: the Logout/Export/Import text labels strobe on and off, and the rightmost
- * buttons repeatedly jump off-screen. Measured: 16-char name → strobes at 1520px; 28+ chars at 1600px;
- * 44 chars at 1700px; a normal 11-char name never does. Reproduced on the exact production commit
- * (v2.5.0 / 514bd42) as well as on the latest main (which added a requestAnimationFrame debounce that
- * does not change the outcome). The earlier "compaction engages in only 2-3 of 9 runs" observation from
- * synthetic content-injection testing was this same oscillation — the state sampled was just whichever
- * phase of the loop happened to be on screen.
- *
- * `test.fail()` asserts the CORRECT behaviour (header stable when idle), passes while the bug exists,
- * and flips loudly once fixed — convert to normal tests then.
- */
-test.describe('KNOWN DEFECT (Finding 38, High): header oscillates when the display name is not short', () => {
-  async function headerClassChangesWhileIdle(page: import('@playwright/test').Page, ms: number) {
-    return page.evaluate(
-      (duration) =>
-        new Promise<number>((resolve) => {
-          const header = document.querySelector('.app-header')!;
-          let n = 0;
-          const mo = new MutationObserver(() => n++);
-          mo.observe(header, { attributes: true, attributeFilter: ['class'] });
-          setTimeout(() => {
-            mo.disconnect();
-            resolve(n);
-          }, duration);
-        }),
-      ms,
-    );
-  }
-
-  test.describe('16-character name at 1536px (a common 125%-scaled laptop viewport)', () => {
-    test.use({ viewport: { width: 1536, height: 864 } });
-
-    test('the header class list is stable while the user does nothing', async ({ page }) => {
-      test.fail();
-      await registerAndLoginViaUI(page, { displayName: 'Jaisankar Joseph' });
-      await page.waitForTimeout(1500); // let any initial settling finish
-      expect(await headerClassChangesWhileIdle(page, 1200)).toBe(0);
-    });
-  });
-
-  test.describe('34-character name at 1600px', () => {
-    test.use({ viewport: { width: 1600, height: 900 } });
-
-    test('the header class list is stable while the user does nothing', async ({ page }) => {
-      test.fail();
-      await registerAndLoginViaUI(page, { displayName: 'Bartholomew Featherstonehaugh Smyth' });
-      await page.waitForTimeout(1500);
-      expect(await headerClassChangesWhileIdle(page, 1200)).toBe(0);
-    });
-  });
-});
-
-test.describe('version badge and API version agree', () => {
-  // Finding 32's fix made the header badge non-stale at the time; this guards the general class
-  // ("badge shows an old release number") by comparing it to what the API itself reports. The
-  // production tag v2.5.0 shipped with "v2.4.1 Web" here; main has since corrected it.
-  test('the header badge shows "v<API root version> Web"', async ({ page }) => {
-    await registerAndLoginViaUI(page);
-    const root = await (await page.request.get('/api/')).json();
-    await expect(page.locator('.brand-text .badge')).toHaveText(`v${root.version} Web`);
-  });
-});
+// NOTE 2026-09-30: the header-layout (Finding 38, Finding 40) and version-badge tests that used to
+// live here were moved to e2e/header-layout.spec.ts, and given their own batch (batch7). Reason:
+// the shared auth rate limiter also gates `GET /api/auth/config` (fired by `setupGoogleAuth()` on
+// every app load), so each registration here actually costs 2 attempts against the 50-per-15-min
+// budget, not 1 — this file's registrations plus that group's were landing right at (and, once
+// Finding 40's test was added, past) the edge. See header-layout.spec.ts's file comment.

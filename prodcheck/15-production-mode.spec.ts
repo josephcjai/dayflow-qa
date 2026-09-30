@@ -114,25 +114,27 @@ describe('Production mode (NODE_ENV=production) — masking behavior with a brok
 });
 
 /**
- * Added 2026-09-28 for the v2.5.0 production-readiness review. KNOWN DEFECT (Finding 39, Medium):
- * `server.ts` mounts Swagger UI at `/docs` and `/api-docs` unconditionally — no NODE_ENV gate, no
- * authentication — so a production deployment publishes an interactive, fully-enumerated map of
- * every endpoint (auth, password reset, schedule, habits, todos...) to anyone who requests it.
- * Confirmed live on the NODE_ENV=production container: anonymous GET /docs/ and /api-docs/ both
- * return 200 with the Swagger UI, and the OpenAPI document lists every route. The dev team already
- * knows about this — their own DEPLOYMENT_v2.5.0_EXECUTION_LOG.md §8 item 2 lists it as carried
- * forward and unresolved from the v2.4.1 deploy; this is QA independently confirming it and
- * pinning it with a test so it is tracked rather than only noted in a log. `it.fails` asserts the
- * CORRECT behaviour (not publicly reachable in production), passes while the exposure exists, and
- * flips loudly once fixed — at which point convert it to a normal `it`.
+ * Added 2026-09-28 for the v2.5.0 production-readiness review. Finding 39 (Medium) — `server.ts`
+ * used to mount Swagger UI at `/docs` and `/api-docs` unconditionally, with no NODE_ENV gate and no
+ * authentication, publishing a fully-enumerated map of every endpoint to anyone who asked. The dev
+ * team's own DEPLOYMENT_v2.5.0_EXECUTION_LOG.md §8 item 2 had listed it as carried forward and
+ * unresolved from the v2.4.1 deploy; QA independently confirmed it and pinned it with an `it.fails`
+ * marker so it was tracked by a test, not only a log entry.
+ *
+ * UPDATE 2026-09-30 (3fbf84e): fixed — both routes now check `isProd` and return a 404 with a clean
+ * JSON error instead of serving Swagger UI, and the root `/api` response's `interactiveDocs` field is
+ * omitted entirely in production (so the URL isn't even advertised). Confirmed live: `it.fails`
+ * flipped to "expected to fail, but passed", converted to a normal `it` below.
  */
 describe('Production mode — interactive API documentation exposure', () => {
   const ROOT = GOOD_DB_URL.replace(/\/api$/, '');
 
-  it.fails('Swagger UI is not reachable by an anonymous visitor under NODE_ENV=production (Finding 39)', async () => {
+  it('Swagger UI is not reachable by an anonymous visitor under NODE_ENV=production (Finding 39, fixed)', async () => {
     for (const p of ['/docs/', '/api-docs/']) {
       const res = await fetch(`${ROOT}${p}`, { redirect: 'manual' });
       expect([401, 403, 404], `GET ${p} returned ${res.status}`).toContain(res.status);
     }
+    const root = await (await fetch(`${GOOD_DB_URL}/`)).json();
+    expect(root.interactiveDocs, 'root response should not advertise the docs URL in production').toBeUndefined();
   });
 });

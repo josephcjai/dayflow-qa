@@ -56,13 +56,13 @@ describe('Production hardening — Helmet, 404 fallback, health check, payload l
     expect(res.body.endpoints.auth).toMatch(/POST \/google/);
   });
 
-  // KNOWN DEFECT (Finding 37, Low): server.ts reports the service version in two places and only one
-  // was bumped for v2.5.0 — `GET /api` says "2.5.0" while `GET /api/health` still says "2.4.0". This
-  // asserts the CORRECT behaviour (both agree), passes while the bug exists, and will flip loudly
-  // ("expected to fail but passed" -> convert to a normal `it`) once the health string is bumped.
-  it.fails('the health endpoint and the base info endpoint report the same service version (Finding 37)', async () => {
+  // UPDATE 2026-09-30 (3fbf84e): Finding 37 fixed — server.ts now derives both endpoints from a
+  // single `APP_VERSION` constant, so `GET /api` and `GET /api/health` can no longer drift apart.
+  // Confirmed live: "expected to fail, but passed"; converted to a normal `it`.
+  it('the health endpoint and the base info endpoint report the same service version (Finding 37, fixed)', async () => {
     const root = await api.get('');
     const health = await api.get('/health');
     expect(health.body.version).toBe(root.body.version);
+    expect(root.body.version).toBe('2.5.0');
   });
 });

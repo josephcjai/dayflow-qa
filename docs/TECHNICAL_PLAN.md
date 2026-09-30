@@ -287,6 +287,19 @@ between them (see package.json and README.md's Quick Start section) — confirme
 noticeably faster (no retries needed) across two repeated runs. Keep the two batches roughly
 balanced by registration count as new e2e files are added, or this will quietly resurface.
 
+**UPDATE 2026-09-30:** the budget model itself was wrong — `authRateLimiter` sits on the whole
+`/api/auth` router, and `setupGoogleAuth()` calls `GET /api/auth/config` on every single app load
+(registration or not), so each `registerAndLoginViaUI()` call spends 2 attempts, not 1, and even a
+bare demo-mode page load spends 1. `e2e/responsive-ui.spec.ts` had quietly drifted to exactly 50
+spent attempts (24 registrations × 2) and was passing on luck; adding one more registration (for
+Finding 40) pushed it to 52 and produced a deterministic, reproducible 429 on whichever test ran
+last. Root-caused by counting real `POST /api/auth/register` and `GET /api/auth/config` hits in
+nginx's access log during a live run, not by re-guessing from the test file. Fixed by moving the
+four tests that need a real (non-default) display name — the two Finding 38 checks, the new
+Finding 40 check, and the version-badge check — into their own `e2e/header-layout.spec.ts` /
+`test:e2e:batch7`, now seven batches total. Going forward, budget a batch at 2 attempts per
+`registerAndLoginViaUI()` call plus 1 per other authenticated page load, not 1 per registration.
+
 ## Phase 2 — Web E2E (Playwright, kept small)
 Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
 - `e2e/login-gate.spec.ts` — unauthenticated → login redirect/gate, then successful login lands on
@@ -483,6 +496,30 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   default masked Finding 38 for five rounds — header-layout tests should use a realistic longer name. The
   continuous-width sweep guard now measures once per width and has a 120s timeout after it started timing out on
   a slow machine. Batching lesson repeated (README): balance batches by total auth calls, not registrations.
+
+  UPDATE 2026-09-30 (`6594984`), latest-main sweep plus usability/production-readiness pass: three new
+  commits landed since the last pin (`3fbf84e` Finding 38/37/39 fixes, `a718312` grid quick status/inline
+  editing, `6594984` reusable Day Templates). **Findings 37, 38, 39 all confirmed fixed live** —
+  `server.ts` now derives both version endpoints from one `APP_VERSION` constant, Swagger is a clean 404
+  under `NODE_ENV=production`, and the header no longer oscillates on an idle page (converted all three
+  known-defect markers to normal tests). Two new findings: **40 (High)** — the same release logic Finding
+  38 fixed has a narrower defect: once `nav-compact` engages, it can never release at any window width,
+  because the edge measurement it releases on sits inside a `justify-content: space-between` row and stays
+  pinned near the viewport edge regardless of window width — a widened window leaves the header stuck
+  compact until a full reload; new `test.fail()` marker in `e2e/header-layout.spec.ts`. **41 (High)** —
+  the three new grid quick-edit save paths (`changeSlotStatus`, `saveInlineTaskTitle`, `saveInlineDuration`
+  in `app.js`) reintroduce the exact silent-save-failure pattern this project spent Findings 08-12 fixing
+  for Notes: success toast and UI update fire before `ApiClient.saveSlot()` resolves, and a failure is only
+  `console.error`'d — confirmed live by aborting the save request and reloading, which silently reverts the
+  change. New `e2e/grid-quick-actions.spec.ts` (own `test:e2e:batch6`), 5 normal tests plus 3 `test.fail()`
+  markers for Finding 41. Day Templates (new Settings CRUD + apply-to-day flow) tested positively: the
+  "Least Priority Rule" (never overwrite an occupied slot) is correctly implemented and clearly
+  communicated in the UI (banner + live per-slot preview + stats); not filed as a defect, but templates are
+  `localStorage`-only like all settings, never synced to the server. Suite-housekeeping finding, not a
+  product defect: the shared auth rate limiter also gates `GET /api/auth/config` (fired on every app load
+  by `setupGoogleAuth()`), so a registration costs 2 attempts against the 50-per-15-min budget, not 1 —
+  see the "e2e rate-limit budget" section above; fixed by splitting header/version tests into their own
+  `e2e/header-layout.spec.ts` / `test:e2e:batch7` (seven batches total now). See the 2026-09-30 report.
 
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),

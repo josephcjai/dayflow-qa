@@ -33,6 +33,19 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-09-30-qa-followup-v2.5.0-plus-templates.md](reports/2026-09-30-qa-followup-v2.5.0-plus-templates.md)
+  — follow-up covering three new commits (`6594984`): **Findings 37, 38, 39 all confirmed fixed live.**
+  Two new High findings: **41** — the new grid quick status/inline-editing save paths
+  (`changeSlotStatus`, `saveInlineTaskTitle`, `saveInlineDuration`) show a success toast and silently
+  lose the edit on a save failure — the identical anti-pattern this project spent Findings 08-12
+  fixing for Notes, reintroduced fresh; **40** — Finding 38's own fix has a narrower defect where a
+  compacted header can get stuck compact forever at any width, because the edge it measures for
+  release sits in a `justify-content: space-between` row that keeps it pinned near the viewport edge
+  regardless of window width. Day Templates (new reusable-schedule feature) tested positively — the
+  "Least Priority Rule" is correctly implemented and clearly communicated in the UI. Also: a rate-
+  limiter housekeeping lesson (a registration actually costs 2 auth-budget attempts, not 1, because
+  `GET /api/auth/config` fires on every app load) that had let one E2E file quietly reach exactly the
+  50-attempt edge; fixed by splitting it into a 7th batch. 234/234 checks twice, 14/14 production-mode.
 - [2026-09-28-qa-post-release-v2.5.0.md](reports/2026-09-28-qa-post-release-v2.5.0.md) — first
   review after `v2.5.0` went to production (2026-09-27), covering three later commits on `main`
   (`2565f4b`): the new live NOW indicator **works** (Week/Day/Month, populated cells, midnight;
@@ -233,6 +246,19 @@ had the fewest registrations. It failed at registration anyway, because the two 
 batch spend the shared 50-per-15-minutes budget on many non-registration calls (wrong passwords, resets).
 It now has its own `test:e2e:batch5`. When adding an e2e file, count every `/api/auth/*` request it (and its
 neighbours) will make, and put it where the total stays comfortably under 50.
+
+**Update 2026-09-30 — seven batches now, and a registration costs 2 attempts, not 1.**
+`authRateLimiter` is mounted on the whole `/api/auth` router, and `setupGoogleAuth()` calls
+`GET /api/auth/config` on *every* app load (registration or not) to check for a configured Google
+client ID — so `registerAndLoginViaUI()`'s single `page.goto('/')` + register actually spends 2 of
+the shared 50 attempts, and even a bare page load with no registration (e.g. a `?demo=true` test)
+spends 1. `e2e/responsive-ui.spec.ts` had drifted to 24 registrations (48 attempts) plus 4 demo-mode
+loads (4 attempts) = 52, silently over budget the moment a 25th test was added to it — it had been
+passing at exactly 50 by luck. Fixed by moving the four header-layout/version tests it also held
+(Finding 38, Finding 40, the version badge — all needing a real display name, unlike most of the
+file) into their own `e2e/header-layout.spec.ts` / `test:e2e:batch7`. When counting a batch's budget
+going forward, count 2 per `registerAndLoginViaUI()` call and 1 per bare authenticated-app page load,
+not 1 per registration.
 
 **Verifying `NODE_ENV=production`-only behavior** (error-message masking, and the removal of every
 route's fallback to the in-memory store on a DB failure — see commit 1be7769) needs two extra,
