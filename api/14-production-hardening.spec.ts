@@ -50,19 +50,27 @@ describe('Production hardening — Helmet, 404 fallback, health check, payload l
   // alongside the v2.5.0 release, so this hard-coded expectation was updated to match (an expected
   // consequence of an intentional change, not a regression). The health endpoint was NOT bumped —
   // see the known-defect marker below.
+  //
+  // UPDATE 2026-09-30 (21b96d5): bumped again, 2.5.0 -> 2.6.0, for the v2.6.0 release. Same
+  // intentional-bump situation, not a regression — this hard-coded expectation needs updating on
+  // every version release; that's expected maintenance for this test, not suite fragility.
   it('the base info endpoint reflects the new version and the Google auth endpoint', async () => {
     const res = await api.get('');
-    expect(res.body.version).toBe('2.5.0');
+    expect(res.body.version).toBe('2.6.0');
     expect(res.body.endpoints.auth).toMatch(/POST \/google/);
   });
 
   // UPDATE 2026-09-30 (3fbf84e): Finding 37 fixed — server.ts now derives both endpoints from a
   // single `APP_VERSION` constant, so `GET /api` and `GET /api/health` can no longer drift apart.
   // Confirmed live: "expected to fail, but passed"; converted to a normal `it`.
+  //
+  // UPDATE 2026-09-30 (21b96d5): version bumped again to 2.6.0 for the v2.6.0 release; hard-coded
+  // expectation updated to match. The two endpoints still agree (confirmed live), which is the
+  // actual point of this test — the exact version number is secondary.
   it('the health endpoint and the base info endpoint report the same service version (Finding 37, fixed)', async () => {
     const root = await api.get('');
     const health = await api.get('/health');
     expect(health.body.version).toBe(root.body.version);
-    expect(root.body.version).toBe('2.5.0');
+    expect(root.body.version).toBe('2.6.0');
   });
 });

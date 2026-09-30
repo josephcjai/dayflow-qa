@@ -33,6 +33,18 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-09-30-qa-production-readiness-v2.6.0.md](reports/2026-09-30-qa-production-readiness-v2.6.0.md) —
+  production-readiness review of the tagged release `v2.6.0` (`21b96d5`, one commit past the `d4fd8ef` fix
+  build retested below — purely a version bump, no functional changes). **Recommends promoting.** Tag
+  hygiene is clean this time (`v2.6.0` points exactly at `main`'s tip, unlike the `v2.5.0` tag which sat
+  three commits behind at release time). Every version string agrees (`2.6.0`: API root, API health, header
+  badge, `server/package.json`); cache-busting consistent (`?v=2.9.14`, 39 references); no DB migration
+  needed. Independently re-ran the new deployment runbook's own smoke-test commands against the QA
+  production-mode container and confirmed every documented expected output, including its rollback
+  section's claimed `v2.5.0` asset version (verified `2.9.7` directly against that tag). One expected,
+  non-regression fix: two hard-coded `'2.5.0'` version assertions in `api/14-production-hardening.spec.ts`
+  updated to `'2.6.0'`. 212/212 checks twice, 14/14 production-mode. Findings 37-42 all confirmed still
+  fixed; no new findings.
 - [2026-09-30-qa-retest-findings-40-41-42.md](reports/2026-09-30-qa-retest-findings-40-41-42.md) — same-day
   retest of dev's fix (`d4fd8ef`) for all three findings from the follow-up report below. **All three
   confirmed fixed live: Finding 40** (header release now measures real slack — brand/nav/actions widths

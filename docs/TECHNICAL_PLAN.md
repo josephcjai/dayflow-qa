@@ -547,6 +547,21 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   themed toast — given a permanent test since it's new, real behavior from this commit. 212/212 checks
   twice, 14/14 production-mode. See the 2026-09-30 retest report.
 
+  UPDATE 2026-09-30 (`21b96d5`, tag `v2.6.0`), production-readiness review of the tagged release:
+  **recommends promoting.** This is `d4fd8ef` (already fully retested above) plus a pure version bump — no
+  functional changes. Confirmed the tag itself points exactly at `main`'s tip (`git rev-parse v2.6.0` ==
+  `git rev-parse origin/main`), closing out the tag-drift problem seen at the `v2.5.0` release (three
+  commits behind `main` at the time, causing a stale production badge). Every version string agrees at
+  `2.6.0` (API root, API health, header badge, `server/package.json`); cache-busting consistent (`?v=2.9.14`,
+  39 references, no stragglers); `contract:check`/`schema:check` clean, confirming the new deployment
+  runbook's (`docs/DEPLOYMENT_v2.6.0_PRODUCTION.md`) claim that no DB migration is needed. Independently
+  re-ran that runbook's own documented smoke-test `curl` commands against the QA production-mode container
+  and matched every expected output, including unshallowing the dev checkout to verify its rollback
+  section's claimed `v2.5.0` asset version (`2.9.7`) against that tag directly. One expected, non-regression
+  fix: `api/14-production-hardening.spec.ts` had two hard-coded `'2.5.0'` assertions (the same
+  version-bump-breaks-a-hardcoded-test pattern as the `v2.5.0` release) — updated to `'2.6.0'`. 212/212
+  checks twice, 14/14 production-mode. See the 2026-09-30 production-readiness report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage
