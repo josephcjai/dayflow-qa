@@ -33,6 +33,13 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-10-04-qa-v2.7.0-promotion-readiness.md](reports/2026-10-04-qa-v2.7.0-promotion-readiness.md) — **not
+  ready to promote v2.7.0.** The release code change is version-only and the migrations are idempotent, but
+  the day-template outage-recovery path (Finding 44's fix) fails intermittently: a template can reappear
+  after reload or a rename can revert on screen, even though the server ends up correct. Probable cause is
+  two concurrent template syncs at startup, with a fetch-before-pending-read window. Also: the runbook's
+  tag-verification step expects `c28e3f9`, but the tag is `ecb20a5`, and `ls-remote` shows the tag object,
+  not the commit.
 - [2026-10-04-qa-retest-findings-43-44-and-production-readiness.md](reports/2026-10-04-qa-retest-findings-43-44-and-production-readiness.md)
   — retest of dev's fix `cbb27fd` for Findings 43 and 44. **Both fixed and verified live**: template edits and
   deletes made during an outage now survive reload and reach the server after recovery; out-of-range and
