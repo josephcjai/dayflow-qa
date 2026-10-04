@@ -146,3 +146,88 @@ test.describe('day templates — validation', () => {
     expect(nativeDialogFired).toBe(false);
   });
 });
+
+/**
+ * Added 2026-10-04 for commit 0b76ab3 ("feat(grid,templates): add multi-slot selection, bulk
+ * actions, and day template cloud persistence"). Day templates moved from localStorage-only to a
+ * real PostgreSQL-backed REST API (see api/16-day-templates.spec.ts for the API contract itself).
+ * `syncDayTemplatesFromApi()` (`settings.js`) runs on every login and has two branches: if the
+ * server has zero templates for this user, it migrates everything local up (seeding the account);
+ * otherwise it fetches the server's list, uploads any LOCAL-ONLY template not yet known to the
+ * server by id, and then **unconditionally replaces local state with that merged server list**.
+ *
+ * That unconditional replace is the problem. It correctly protects a brand-new local template
+ * (its id isn't on the server yet, so the merge step uploads and keeps it) — confirmed working.
+ * But it does NOT protect an EDIT to an EXISTING template, or a DELETE of one: both save/delete
+ * optimistically to local state first and sync to the server in the background with only a
+ * `console.warn` on failure; if that background call fails, the id is already on the server's
+ * side (just with the pre-edit data), so the merge step's "upload if id is new" condition never
+ * fires, and the very next sync pulls the server's stale copy and overwrites local state with it.
+ */
+test.describe('KNOWN DEFECT (Finding 44, High): editing or deleting an existing template during an outage is undone on reload', () => {
+  test('renaming an existing template during an outage does not survive a reload', async ({ page }) => {
+    test.fail();
+    await registerAndLoginViaUI(page);
+    await openSettings(page);
+    await page.waitForTimeout(1200); // let the first-login migration sync finish before the outage
+
+    await page.route('**/api/templates', (route) => route.abort('failed'));
+    await page.locator('.edit-day-template-btn').first().click();
+    await expect(page.locator('#dayTemplateEditModal')).toHaveClass(/active/);
+    await page.fill('#dayTemplateEditName', 'Renamed During Outage');
+    await page.click('#saveDayTemplateConfirmBtn');
+    await expect(page.locator('#settingsDayTemplatesList')).toContainText('Renamed During Outage');
+
+    await page.unroute('**/api/templates');
+    await page.reload();
+    await openSettings(page);
+    await page.waitForTimeout(1200);
+
+    await expect(page.locator('#settingsDayTemplatesList')).toContainText('Renamed During Outage');
+  });
+
+  test('deleting an existing template during an outage does not survive a reload (it resurrects)', async ({
+    page,
+  }) => {
+    test.fail();
+    await registerAndLoginViaUI(page);
+    await openSettings(page);
+    await page.waitForTimeout(1200);
+
+    // The seeded "Productive Workday" default is first in the list after a fresh migration.
+    await page.route('**/api/templates/**', (route) => route.abort('failed'));
+    await page.locator('.delete-day-template-btn').first().click();
+    await page.click('#confirmDeleteDayTemplateBtn');
+    await expect(page.locator('#settingsDayTemplatesList')).not.toContainText('Productive Workday');
+
+    await page.unroute('**/api/templates/**');
+    await page.reload();
+    await openSettings(page);
+    await page.waitForTimeout(1200);
+
+    await expect(page.locator('#settingsDayTemplatesList')).not.toContainText('Productive Workday');
+  });
+});
+
+test.describe('day templates — cloud persistence', () => {
+  test('a newly-created template survives a reload even if its very first save raced an outage (the upload-by-id merge retries it)', async ({
+    page,
+  }) => {
+    await registerAndLoginViaUI(page);
+    await openSettings(page);
+    await page.waitForTimeout(1200); // let the first-login migration finish, so the two defaults are already server-side
+
+    await page.route('**/api/templates', (route) => route.abort('failed'));
+    await page.click('#createDayTemplateBtn');
+    await page.fill('#dayTemplateEditName', 'Created During Outage');
+    await page.click('#saveDayTemplateConfirmBtn');
+    await expect(page.locator('#settingsDayTemplatesList')).toContainText('Created During Outage');
+
+    await page.unroute('**/api/templates');
+    await page.reload();
+    await openSettings(page);
+    await page.waitForTimeout(1200);
+
+    await expect(page.locator('#settingsDayTemplatesList')).toContainText('Created During Outage');
+  });
+});

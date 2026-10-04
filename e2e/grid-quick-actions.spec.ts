@@ -50,6 +50,48 @@ test.describe('quick status actions and inline editing', () => {
     await expect(page.locator(`.slot-cell[data-slot-key="${slotKey}"]`)).toHaveClass(/status-Done/);
   });
 
+  /**
+   * Added 2026-10-04 for commit 0b76ab3 — `changeSlotStatus()`'s duration auto-rules were tightened:
+   * moving to "Done" now ALWAYS sets the actual duration to the full planned amount (previously it
+   * only did this if the actual duration was already 0, so an in-progress slot moved straight to
+   * Done kept its stale partial duration — "Fix ... Set full 30-min planned duration when moving
+   * in-progress slots to Done" per the commit message). Moving to "Pending" is also new: it now
+   * resets actual to 0 (previously there was no rule for Pending at all, so it was left untouched).
+   */
+  test('moving an in-progress slot straight to Done resets actual to the full planned duration, not the stale partial value', async ({
+    page,
+  }) => {
+    await registerAndLoginViaUI(page);
+    await page.click('#nextWeekBtn');
+    const slotKey = await addTask(page, 0, 'Duration Rule Check');
+    const badge = page.locator(`.actual-time-badge[data-slot-key="${slotKey}"]`);
+
+    await page.locator(`.status-quick-btn[data-slot-key="${slotKey}"]`).click({ button: 'right' });
+    await expect(page.locator('#statusQuickMenu')).toBeVisible();
+    await page.locator('#statusQuickMenu .status-menu-item[data-status="Partially Done"]').click();
+    await expect(page.locator('#statusQuickMenu')).toBeHidden();
+    // Selecting "Partially Done" auto-opens the inline duration editor (startInlineDurationEdit,
+    // on a 60ms timer) so the user can immediately tweak the minutes — a deliberate UX touch, not a
+    // bug. That swaps the badge's content for an <input>, so asserting on the badge's *text* here
+    // would race that timer. Escape closes the editor without changing the value it was seeded
+    // with, restoring the plain badge display, so assert after that instead.
+    await page.locator('.inline-duration-input').waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await expect(badge).toContainText('15'); // half of the default 30-min planned duration
+
+    await page.locator(`.status-quick-btn[data-slot-key="${slotKey}"]`).click({ button: 'right' });
+    await expect(page.locator('#statusQuickMenu')).toBeVisible();
+    await page.locator('#statusQuickMenu .status-menu-item[data-status="Done"]').click();
+    await expect(page.locator('#statusQuickMenu')).toBeHidden();
+    await expect(badge).toContainText('30'); // full planned, not left at the stale 15
+
+    await page.locator(`.status-quick-btn[data-slot-key="${slotKey}"]`).click({ button: 'right' });
+    await expect(page.locator('#statusQuickMenu')).toBeVisible();
+    await page.locator('#statusQuickMenu .status-menu-item[data-status="Pending"]').click();
+    await expect(page.locator('#statusQuickMenu')).toBeHidden();
+    await expect(badge).toContainText('0'); // reverting to Pending resets actual too
+  });
+
   test('right-click opens a status popover; picking a status applies it and closes the popover', async ({
     page,
   }) => {
@@ -95,6 +137,39 @@ test.describe('quick status actions and inline editing', () => {
     await page.locator('.inline-duration-input').fill('45');
     await page.keyboard.press('Enter');
     await expect(badge).toContainText('45');
+  });
+
+  /**
+   * Added 2026-10-04 for commit 0b76ab3 — "Fix grid unwanted scroll jump during slot updates."
+   * `renderWeekGridBody`/`renderDayGridBody` now capture the container's scroll position before a
+   * re-render and restore it afterward, instead of letting the fresh render reset it. Verified by
+   * dispatching the click directly rather than through Playwright's `.click()`, which auto-scrolls
+   * its target into view first — that would scroll the container back up as a side effect of the
+   * *test*, not of a real interaction (a real user only clicks something already on screen).
+   */
+  test('a slot update while scrolled down does not reset the grid\'s scroll position', async ({ page }) => {
+    await registerAndLoginViaUI(page);
+    await page.click('#nextWeekBtn');
+    // Far enough down that the cell stays on screen after scrolling the container by 400px.
+    const slotKey = await addTask(page, 140, 'Scroll Preservation Check');
+
+    await page.evaluate(() => {
+      (document.querySelector('.timeline-table-container') as HTMLElement).scrollTop = 400;
+    });
+    const before = await page.evaluate(
+      () => (document.querySelector('.timeline-table-container') as HTMLElement).scrollTop,
+    );
+    expect(before).toBe(400);
+
+    await page.evaluate((key) => {
+      (document.querySelector(`.status-quick-btn[data-slot-key="${key}"]`) as HTMLElement).click();
+    }, slotKey);
+    await expect(page.locator(`.slot-cell[data-slot-key="${slotKey}"]`)).toHaveClass(/status-Done/);
+
+    const after = await page.evaluate(
+      () => (document.querySelector('.timeline-table-container') as HTMLElement).scrollTop,
+    );
+    expect(after).toBe(400);
   });
 
   test('clicking the status button or an inline-editable field does not also open the full task modal', async ({

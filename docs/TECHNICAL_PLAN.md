@@ -562,6 +562,37 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   version-bump-breaks-a-hardcoded-test pattern as the `v2.5.0` release) — updated to `'2.6.0'`. 212/212
   checks twice, 14/14 production-mode. See the 2026-09-30 production-readiness report.
 
+  UPDATE 2026-10-04 (`0b76ab3`), complete testing of a new feature commit — multi-slot selection,
+  bulk actions, undo/redo, and day templates moving to cloud persistence. All new/modified test
+  coverage was written before running the full pass, per the standing rule that new functionality
+  gets tests before it gets graded. **Multi-slot selection** (Ctrl+Click toggle, Shift+Click 2D range
+  — verified both same-day and cross-day in week view), the **floating bulk-action bar** (status,
+  category, assign-task modal, clear-confirm modal), and **Ctrl+Z/Ctrl+Y undo/redo** for all of it are
+  all correctly implemented, including correctly reusing the Finding 41 `pendingSlotSaves` safety net
+  (a bulk edit still survives a reload even if its background sync failed). The **grid scroll-jump
+  fix** and the **duration auto-rules** tightening (Done always sets the full planned duration,
+  Pending resets to 0) are also both confirmed working. Two new findings: **44 (High)** — day
+  templates moved from `localStorage`-only to a real `/api/templates` REST API
+  (`user_day_templates` table), but `syncDayTemplatesFromApi()`'s unconditional
+  "replace local state with the server's response" on every login means an edit or delete of an
+  *already-synced* template is silently undone if its background save/delete failed — the exact
+  defect class Finding 41 fixed for schedule slots, in a sibling code path that fix never reached. A
+  *new* template created during the same outage correctly survives, via a different ("upload if the
+  id is unknown to the server") retry path — confirmed live for all three. **43 (Medium)** — the
+  server's template slot-key sanitizer (`sanitizeSlots()` in `templateRoutes.ts`) validates digit
+  *shape* only (`/^\d{2}:\d{2}$/`), so `25:99`, `24:00`, and `09:15` (a real clock time, just not
+  30-minute-grid-aligned) all pass through unfiltered. Also noted, not a functional defect:
+  `docs/API_DOCUMENTATION.md` wasn't updated for the four new endpoints (only `swagger.ts` and the
+  root endpoint listing were) — `contract:check` can't catch this since both sides are equally stale.
+  New `api/16-day-templates.spec.ts` (12 tests), 4 new isolation cases in `api/02-isolation.spec.ts`,
+  new `e2e/multi-select-bulk-actions.spec.ts` (12 tests, own `test:e2e:batch9`), and updates to
+  `e2e/day-templates.spec.ts` (3 new tests for Finding 44 and the working create-retry path) and
+  `e2e/grid-quick-actions.spec.ts` (2 new tests for the duration rules and the scroll fix). One new
+  test flaked on its first full-suite run — root-caused to the test itself racing a real, intentional
+  60ms auto-open of the inline duration editor when "Partially Done" is selected, not environmental
+  flakiness; fixed by dismissing that editor before asserting, the same way an existing pre-commit
+  test already does. 248/248 checks twice, 14/14 production-mode. See the 2026-10-04 report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage

@@ -33,6 +33,25 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-10-04-qa-multi-select-bulk-actions-cloud-templates.md](reports/2026-10-04-qa-multi-select-bulk-actions-cloud-templates.md)
+  — complete testing of a new feature commit (`0b76ab3`): multi-slot selection (Ctrl+Click,
+  Shift+Click 2D range), a floating bulk-action bar (status/category/assign/clear) with Ctrl+Z/Ctrl+Y
+  undo-redo, a grid scroll-jump fix, tightened duration auto-rules, and Day Templates moving from
+  `localStorage`-only to a real PostgreSQL-backed `/api/templates` REST API. **Multi-select, bulk
+  actions, undo/redo, the scroll fix, and the duration rules all confirmed working correctly — no
+  issues.** Two new findings: **44 (High)** — editing or deleting an *existing* day template during
+  an outage is silently undone on the next reload (the same class of bug as Finding 41, in a sibling
+  code path — `syncDayTemplatesFromApi()` — that Finding 41's fix never touched; a *new* template
+  created during an outage correctly survives via a different retry path, confirmed working); **43
+  (Medium)** — the server's template slot-key validation checks digit *shape* only
+  (`/^\d{2}:\d{2}$/`), so `25:99`, `24:00`, and `09:15` (a real clock time, just not 30-minute
+  aligned) all pass through unfiltered. Also noted: `docs/API_DOCUMENTATION.md` wasn't updated for
+  the four new endpoints (only Swagger was) — a process gap, not a functional defect. All new/updated
+  tests written before running the full pass, per the standing rule that new functionality gets
+  covered before being graded: new `api/16-day-templates.spec.ts`, new
+  `e2e/multi-select-bulk-actions.spec.ts` (own `test:e2e:batch9`), 4 new isolation cases in
+  `api/02-isolation.spec.ts`, and updates to `e2e/day-templates.spec.ts` and
+  `e2e/grid-quick-actions.spec.ts`. 248/248 checks twice, 14/14 production-mode.
 - [2026-09-30-qa-production-readiness-v2.6.0.md](reports/2026-09-30-qa-production-readiness-v2.6.0.md) —
   production-readiness review of the tagged release `v2.6.0` (`21b96d5`, one commit past the `d4fd8ef` fix
   build retested below — purely a version bump, no functional changes). **Recommends promoting.** Tag

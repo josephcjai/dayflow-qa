@@ -19,6 +19,10 @@ describe('unauthenticated access — checklist item #3', () => {
     ['POST', '/habits/log'],
     ['GET', `/todos/week/${weekStart}`],
     ['POST', '/todos/todo'],
+    ['GET', '/templates'],
+    ['POST', '/templates'],
+    ['PUT', '/templates/tmpl_whatever'],
+    ['DELETE', '/templates/tmpl_whatever'],
   ];
 
   it.each(protectedRoutes)('%s %s returns 401 with no Authorization header', async (method, path) => {
@@ -150,5 +154,47 @@ describe('cross-user isolation — checklist item #4', () => {
 
     const aView = await userA.client.get(`/habits/week/${weekStart}`);
     expect(aView.body.habits?.some((h: any) => h.id === habitId)).toBe(true);
+  });
+
+  it("B's template GET never includes any of A's day templates (added for commit 0b76ab3)", async () => {
+    await userA.client.post('/templates', {
+      name: "A's private routine",
+      slots: { '09:00': { title: 'Private Task', category: 'Work' } },
+    });
+
+    const bView = await userB.client.get('/templates');
+    expect(bView.status).toBe(200);
+    expect(bView.body.templates?.some((t: any) => t.name === "A's private routine")).toBe(false);
+  });
+
+  it("B updating A's template by known ID does not change it", async () => {
+    const created = await userA.client.post('/templates', {
+      name: 'Original Name',
+      slots: {},
+    });
+    const templateId = created.body.template.id;
+
+    const updateAttempt = await userB.client.request('PUT', `/templates/${templateId}`, {
+      name: 'Hijacked Name',
+    });
+    expect(updateAttempt.status).toBe(404);
+
+    const aView = await userA.client.get('/templates');
+    const stillThere = aView.body.templates?.find((t: any) => t.id === templateId);
+    expect(stillThere?.name).toBe('Original Name');
+  });
+
+  it("B deleting A's template by known ID does not remove it", async () => {
+    const created = await userA.client.post('/templates', {
+      name: 'Protect this template',
+      slots: {},
+    });
+    const templateId = created.body.template.id;
+
+    const deleteAttempt = await userB.client.delete(`/templates/${templateId}`);
+    expect(deleteAttempt.status).toBe(404);
+
+    const aView = await userA.client.get('/templates');
+    expect(aView.body.templates?.some((t: any) => t.id === templateId)).toBe(true);
   });
 });
