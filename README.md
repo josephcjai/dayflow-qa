@@ -33,6 +33,12 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-10-04-qa-retest-findings-43-44-and-production-readiness.md](reports/2026-10-04-qa-retest-findings-43-44-and-production-readiness.md)
+  — retest of dev's fix `cbb27fd` for Findings 43 and 44. **Both fixed and verified live**: template edits and
+  deletes made during an outage now survive reload and reach the server after recovery; out-of-range and
+  off-grid slot keys are dropped. Production containers verified read-only (compiled code matches the QA
+  build). One Low doc inaccuracy remains: over-long template names are truncated, not rejected as the doc
+  states. Recommends promoting. 249/249 checks, 14/14 production-mode.
 - [2026-10-04-qa-multi-select-bulk-actions-cloud-templates.md](reports/2026-10-04-qa-multi-select-bulk-actions-cloud-templates.md)
   — complete testing of a new feature commit (`0b76ab3`): multi-slot selection (Ctrl+Click,
   Shift+Click 2D range), a floating bulk-action bar (status/category/assign/clear) with Ctrl+Z/Ctrl+Y

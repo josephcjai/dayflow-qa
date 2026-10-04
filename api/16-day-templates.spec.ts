@@ -8,10 +8,9 @@
  * `e2e/day-templates.spec.ts`, since it depends on the client's `syncDayTemplatesFromApi()` logic,
  * not just the API in isolation.
  *
- * NOTE: `docs/API_DOCUMENTATION.md` was not updated for these four endpoints in this commit (only
- * `server/src/swagger.ts` was) — `contract:check` can't catch this since it diffs against that same
- * stale markdown file. Flagged in the report rather than here, since there's nothing to assert
- * against.
+ * UPDATE 2026-10-04 (`cbb27fd`): `docs/API_DOCUMENTATION.md` now documents these four endpoints
+ * (section 6). Its 6.2 error section still claims over-long names return 400; they're truncated to
+ * 100 characters instead — see the truncation test below and the 2026-10-04 retest report.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { ApiClient } from '../shared/apiClient.js';
@@ -71,30 +70,38 @@ describe('day templates API (POST/GET/PUT/DELETE /api/templates)', () => {
   });
 
   /**
-   * KNOWN DEFECT (Finding 43, Medium) — `sanitizeSlots()` in `templateRoutes.ts` validates a slot
-   * key with `/^\d{2}:\d{2}$/`, which checks DIGIT SHAPE only, not that it's an actual valid time or
-   * that it's aligned to the app's 30-minute grid. Confirmed live: `25:99` (hour and minute both out
-   * of range), `24:00` (hour one past the valid 0-23 range), and `09:15` (a real clock time, but not
-   * one of the 30-minute-aligned keys the grid actually renders — `00:00`, `00:30`, `01:00`, ...)
-   * all pass through unfiltered and get stored. If a template containing one of these ever gets
-   * applied to a day (`applyDayTemplate` in `app.js` iterates every key in `template.slots` with no
-   * further validation), it creates a schedule slot keyed to a time the grid has no row for —
-   * invisible and unreachable through the UI, but still present in the user's week data and counted
-   * by analytics. `it.fails()` asserts the CORRECT behaviour (rejected or dropped) and will flip
-   * loudly once fixed.
+   * Finding 43 (Medium) — FIXED in `cbb27fd`. `sanitizeSlots()` originally validated slot keys with
+   * `/^\d{2}:\d{2}$/` (digit shape only), letting `25:99`, `24:00`, and `09:15` through. The fix
+   * tightens it to `/^(?:[01]\d|2[0-3]):(?:00|30)$/`. Confirmed live and converted from `it.fails()`
+   * to a normal test. The boundary cases `00:00` and `23:30` are kept deliberately.
    */
-  it.fails('slot sanitization should reject out-of-range or non-30-minute-aligned time keys (Finding 43)', async () => {
+  it('slot sanitization rejects out-of-range or non-30-minute-aligned time keys, and keeps the grid boundaries (Finding 43, fixed)', async () => {
     const res = await user.client.post('/templates', {
       name: 'Range Check',
       slots: {
         '25:99': { title: 'hour and minute both out of range' },
         '24:00': { title: 'hour one past valid range' },
         '09:15': { title: 'valid clock time, not 30-min aligned' },
+        '14:45': { title: 'valid clock time, not 30-min aligned (2)' },
+        '00:00': { title: 'first grid slot' },
+        '23:30': { title: 'last grid slot' },
         '09:00': { title: 'genuinely valid' },
       },
     });
     expect(res.status).toBe(201);
-    expect(Object.keys(res.body.template.slots).sort()).toEqual(['09:00']);
+    expect(Object.keys(res.body.template.slots).sort()).toEqual(['00:00', '09:00', '23:30']);
+  });
+
+  /**
+   * Documents actual behaviour, not the doc's claim. `docs/API_DOCUMENTATION.md` (section 6.2)
+   * lists a 400 "Template name is required (max 100 characters)" for over-long names, but the
+   * server silently truncates to 100 characters and returns 201. The code is the source of truth
+   * here, so this asserts truncation and the doc is what needs correcting — filed in the report.
+   */
+  it('an over-long name is truncated to 100 characters and saved (documented as 400 in the doc; see report)', async () => {
+    const res = await user.client.post('/templates', { name: 'x'.repeat(150), slots: {} });
+    expect(res.status).toBe(201);
+    expect(res.body.template.name).toHaveLength(100);
   });
 
   it('POSTing with an existing id upserts (updates) rather than creating a duplicate', async () => {

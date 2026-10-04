@@ -156,20 +156,36 @@ test.describe('day templates — validation', () => {
  * otherwise it fetches the server's list, uploads any LOCAL-ONLY template not yet known to the
  * server by id, and then **unconditionally replaces local state with that merged server list**.
  *
- * That unconditional replace is the problem. It correctly protects a brand-new local template
- * (its id isn't on the server yet, so the merge step uploads and keeps it) — confirmed working.
- * But it does NOT protect an EDIT to an EXISTING template, or a DELETE of one: both save/delete
- * optimistically to local state first and sync to the server in the background with only a
- * `console.warn` on failure; if that background call fails, the id is already on the server's
- * side (just with the pre-edit data), so the merge step's "upload if id is new" condition never
- * fires, and the very next sync pulls the server's stale copy and overwrites local state with it.
+ * Original defect (Finding 44): that unconditional replace protected a brand-new local template (its
+ * id isn't on the server yet, so the merge step uploads and keeps it) but not an EDIT or DELETE of an
+ * already-synced template, because the server's id was already known. Fixed in `cbb27fd` by the
+ * pending-templates queue described above the tests below. The create-during-outage case stays as a
+ * regression check, since it's the one path that already worked.
  */
-test.describe('KNOWN DEFECT (Finding 44, High): editing or deleting an existing template during an outage is undone on reload', () => {
-  test('renaming an existing template during an outage does not survive a reload', async ({ page }) => {
-    test.fail();
+/** Reads the authenticated user's templates straight from the API, bypassing the browser's local copy. */
+async function serverTemplateNames(page: import('@playwright/test').Page): Promise<string[]> {
+  const token = await page.evaluate(() => localStorage.getItem('dayflow_token'));
+  const res = await page.request.get('/api/templates', { headers: { Authorization: `Bearer ${token}` } });
+  const body = await res.json();
+  return body.templates.map((t: { name: string }) => t.name);
+}
+
+/**
+ * Finding 44 (High) — FIXED in `cbb27fd`. Previously an edit or delete of an already-synced template
+ * made during a server outage was silently undone on the next reload. `settings.js` now records
+ * unconfirmed saves and deletes in a `dayflow_pending_templates_<user>` queue; `syncDayTemplatesFromApi()`
+ * re-applies pending edits over the stale server copy, keeps pending deletes out of the server list,
+ * and retries both against the server. Converted from `test.fail()` to normal tests. Each one also
+ * checks the SERVER, not just the local UI, since a fix that only updates localStorage would still
+ * leave the cloud out of date.
+ */
+test.describe('FIXED (was Finding 44, High): editing or deleting an existing template during an outage survives reload and reaches the cloud', () => {
+  test('renaming an existing template during an outage survives a reload and is pushed to the server once it recovers', async ({
+    page,
+  }) => {
     await registerAndLoginViaUI(page);
     await openSettings(page);
-    await page.waitForTimeout(1200); // let the first-login migration sync finish before the outage
+    await page.waitForTimeout(1200); // let the first-login migration finish before the outage
 
     await page.route('**/api/templates', (route) => route.abort('failed'));
     await page.locator('.edit-day-template-btn').first().click();
@@ -181,15 +197,14 @@ test.describe('KNOWN DEFECT (Finding 44, High): editing or deleting an existing 
     await page.unroute('**/api/templates');
     await page.reload();
     await openSettings(page);
-    await page.waitForTimeout(1200);
-
     await expect(page.locator('#settingsDayTemplatesList')).toContainText('Renamed During Outage');
+
+    await expect.poll(() => serverTemplateNames(page), { timeout: 10_000 }).toContain('Renamed During Outage');
   });
 
-  test('deleting an existing template during an outage does not survive a reload (it resurrects)', async ({
+  test('deleting an existing template during an outage stays deleted after reload and is removed from the server once it recovers', async ({
     page,
   }) => {
-    test.fail();
     await registerAndLoginViaUI(page);
     await openSettings(page);
     await page.waitForTimeout(1200);
@@ -203,9 +218,11 @@ test.describe('KNOWN DEFECT (Finding 44, High): editing or deleting an existing 
     await page.unroute('**/api/templates/**');
     await page.reload();
     await openSettings(page);
-    await page.waitForTimeout(1200);
-
     await expect(page.locator('#settingsDayTemplatesList')).not.toContainText('Productive Workday');
+
+    await expect
+      .poll(() => serverTemplateNames(page), { timeout: 10_000 })
+      .not.toContain('Productive Workday');
   });
 });
 
