@@ -63,21 +63,40 @@ describe('per-slot productive flag (isProductive)', () => {
   });
 
   /**
-   * KNOWN DEFECT (Finding 45, Medium) — a save that omits `isProductive` (or sends a non-boolean)
-   * writes NULL over the stored value, because the upsert is `is_productive = EXCLUDED.is_productive`
-   * and the route sets that value to null when the field is missing. Any client that doesn't send the
-   * field erases an explicit choice on every save. Confirmed live: true → omitted → undefined, and
-   * false → omitted → undefined. In practice that means an explicit "not productive" reverts to the
-   * category default and starts counting as productive again. The exposure is largest for clients
-   * that predate this release (for example a cached `2.9.22` app, since the asset version was not
-   * bumped), which never send the field. `it.fails()` asserts the correct behaviour (an omitted field
-   * leaves the stored value unchanged) and will flip loudly once fixed.
+   * Finding 45 (Medium) — FIXED in `554dbe2`. A save that omitted `isProductive` (or sent a
+   * non-boolean) used to write NULL over the stored choice, so an explicit "not productive" reverted to
+   * the category default. The upsert now keeps the stored value unless the request carries a boolean,
+   * or explicitly clears it. Confirmed live and converted from `it.fails()` to normal tests below.
    */
-  it.fails('a save that omits isProductive leaves the stored choice unchanged (Finding 45)', async () => {
+  it('a save that omits isProductive leaves the stored choice unchanged (Finding 45, fixed)', async () => {
     const other = `${weekStart}_12:00`;
     await user.client.post('/schedule/slot', slotBody({ slotKey: other, isProductive: false }));
     await user.client.post('/schedule/slot', slotBody({ slotKey: other }));
     const week = await user.client.get(`/schedule/week/${weekStart}`);
     expect(week.body.slots[other].isProductive).toBe(false);
+  });
+
+  it('a non-boolean value does not overwrite a stored choice (Finding 45, fixed)', async () => {
+    const other = `${weekStart}_13:00`;
+    await user.client.post('/schedule/slot', slotBody({ slotKey: other, isProductive: true }));
+    await user.client.post('/schedule/slot', slotBody({ slotKey: other, isProductive: 'yes' }));
+    const week = await user.client.get(`/schedule/week/${weekStart}`);
+    expect(week.body.slots[other].isProductive).toBe(true);
+  });
+
+  it('isProductive: null clears the stored choice back to the category default', async () => {
+    const other = `${weekStart}_14:00`;
+    await user.client.post('/schedule/slot', slotBody({ slotKey: other, isProductive: true }));
+    await user.client.post('/schedule/slot', slotBody({ slotKey: other, isProductive: null }));
+    const week = await user.client.get(`/schedule/week/${weekStart}`);
+    expect(week.body.slots[other]).not.toHaveProperty('isProductive');
+  });
+
+  it('clearProductive: true clears the stored choice even when the body also sends a boolean', async () => {
+    const other = `${weekStart}_15:00`;
+    await user.client.post('/schedule/slot', slotBody({ slotKey: other, isProductive: true }));
+    await user.client.post('/schedule/slot', slotBody({ slotKey: other, clearProductive: true }));
+    const week = await user.client.get(`/schedule/week/${weekStart}`);
+    expect(week.body.slots[other]).not.toHaveProperty('isProductive');
   });
 });

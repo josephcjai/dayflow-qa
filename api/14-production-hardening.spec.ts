@@ -51,13 +51,14 @@ describe('Production hardening — Helmet, 404 fallback, health check, payload l
   // consequence of an intentional change, not a regression). The health endpoint was NOT bumped —
   // see the known-defect marker below.
   //
+  // UPDATE 2026-10-06 (7b4dd01): bumped 2.7.0 -> 2.8.0 for the v2.8.0 release (version-only change).
   // UPDATE 2026-10-04 (ecb20a5): bumped 2.6.0 -> 2.7.0 for the v2.7.0 release (version-only change).
   // UPDATE 2026-09-30 (21b96d5): bumped again, 2.5.0 -> 2.6.0, for the v2.6.0 release. Same
   // intentional-bump situation, not a regression — this hard-coded expectation needs updating on
   // every version release; that's expected maintenance for this test, not suite fragility.
   it('the base info endpoint reflects the new version and the Google auth endpoint', async () => {
     const res = await api.get('');
-    expect(res.body.version).toBe('2.7.0');
+    expect(res.body.version).toBe('2.8.0');
     expect(res.body.endpoints.auth).toMatch(/POST \/google/);
   });
 
@@ -72,6 +73,6 @@ describe('Production hardening — Helmet, 404 fallback, health check, payload l
     const root = await api.get('');
     const health = await api.get('/health');
     expect(health.body.version).toBe(root.body.version);
-    expect(root.body.version).toBe('2.7.0');
+    expect(root.body.version).toBe('2.8.0');
   });
 });
