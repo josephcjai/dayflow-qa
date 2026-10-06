@@ -33,6 +33,13 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-10-06-qa-productive-classification-release.md](reports/2026-10-06-qa-productive-classification-release.md)
+  — **hold promotion of `ff54b82`.** Productive classification, the bulk toggle, the Work Effectiveness KPI and
+  the Settings pills all work in the UI, and regression is clean (152 API + 109 E2E ×2, no retries). Blocking:
+  Finding 45 (an API save that omits `isProductive` erases the stored choice), the asset version was not bumped
+  (`2.9.22`) so cached old JavaScript keeps triggering it, and the runbook does not cover the new column
+  migration (the schedule fails to load until `npm run migrate` runs). The `v2.7.0` tag was moved again and no
+  longer contains this feature.
 - [2026-10-04-qa-v2.7.0-promotion-readiness.md](reports/2026-10-04-qa-v2.7.0-promotion-readiness.md) — **not
   ready to promote v2.7.0.** The release code change is version-only and the migrations are idempotent, but
   the day-template outage-recovery path (Finding 44's fix) fails intermittently: a template can reappear
