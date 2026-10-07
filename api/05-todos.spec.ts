@@ -49,4 +49,18 @@ describe('todo & notes persistence round-trip', () => {
     const view = await user.client.get(`/todos/week/${weekStart}`);
     expect(view.body.todos.find((t: any) => t.id === item.body.todo.id)?.completed).toBe(false);
   });
+
+  /**
+   * Added 2026-10-07 for commit 0dcc21b ("sanitize client temporary UUIDs ... add backend UUID 400
+   * validation"). Before this fix, the client used `Date.now()` as a temporary todo id while a
+   * create was in flight, and a PATCH/DELETE against that non-UUID id fell through to an unguarded
+   * DB query. Now the server validates the id shape itself and returns a clean 400.
+   */
+  it('PATCH and DELETE on a malformed (non-UUID) todo id return 400, not a server error', async () => {
+    const user = await registerTestUser();
+    const patch = await user.client.patch('/todos/not-a-uuid-1759843200000', { completed: true });
+    expect(patch.status).toBe(400);
+    const del = await user.client.delete('/todos/not-a-uuid-1759843200000');
+    expect(del.status).toBe(400);
+  });
 });

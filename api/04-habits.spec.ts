@@ -47,4 +47,16 @@ describe('habit ledger CRUD (own-user)', () => {
     expect(logged.status).toBe(200);
     expect(logged.body.habit.pts).toBe(-10);
   });
+
+  /**
+   * Added 2026-10-07 for commit 0dcc21b ("sanitize client temporary UUIDs ... add backend UUID 400
+   * validation"). Before this fix, the client used `Date.now()` as a temporary habit-log id while a
+   * create was in flight, and a DELETE against that non-UUID id fell through to an unguarded DB
+   * query. Now the server validates the id shape itself and returns a clean 400.
+   */
+  it('DELETE on a malformed (non-UUID) habit log id returns 400, not a server error', async () => {
+    const user = await registerTestUser();
+    const res = await user.client.delete('/habits/not-a-uuid-1759843200000');
+    expect(res.status).toBe(400);
+  });
 });

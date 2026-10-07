@@ -23,6 +23,10 @@ describe('unauthenticated access — checklist item #3', () => {
     ['POST', '/templates'],
     ['PUT', '/templates/tmpl_whatever'],
     ['DELETE', '/templates/tmpl_whatever'],
+    ['GET', '/categories'],
+    ['POST', '/categories'],
+    ['PUT', '/categories/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'],
+    ['DELETE', '/categories/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'],
   ];
 
   it.each(protectedRoutes)('%s %s returns 401 with no Authorization header', async (method, path) => {
@@ -196,5 +200,39 @@ describe('cross-user isolation — checklist item #4', () => {
 
     const aView = await userA.client.get('/templates');
     expect(aView.body.templates?.some((t: any) => t.id === templateId)).toBe(true);
+  });
+
+  it("B's category GET never includes any of A's custom categories (added for commit 8e8ee1a)", async () => {
+    await userA.client.post('/categories', { name: "A's private category" });
+
+    const bView = await userB.client.get('/categories');
+    expect(bView.status).toBe(200);
+    expect(bView.body.categories?.some((c: any) => c.name === "A's private category")).toBe(false);
+  });
+
+  it("B updating A's category by known ID does not change it", async () => {
+    const created = await userA.client.post('/categories', { name: 'Original Category Name' });
+    const categoryId = created.body.category.id;
+
+    const updateAttempt = await userB.client.request('PUT', `/categories/${categoryId}`, {
+      name: 'Hijacked Category Name',
+    });
+    expect(updateAttempt.status).toBe(404);
+
+    const aView = await userA.client.get('/categories');
+    const stillThere = aView.body.categories?.find((c: any) => c.id === categoryId);
+    expect(stillThere?.name).toBe('Original Category Name');
+  });
+
+  it("B deleting A's category by known ID does not archive it", async () => {
+    const created = await userA.client.post('/categories', { name: 'Protect this category' });
+    const categoryId = created.body.category.id;
+
+    const deleteAttempt = await userB.client.delete(`/categories/${categoryId}`);
+    expect(deleteAttempt.status).toBe(404);
+
+    const aView = await userA.client.get('/categories');
+    const stillThere = aView.body.categories?.find((c: any) => c.id === categoryId);
+    expect(stillThere?.isArchived).toBe(false);
   });
 });

@@ -10,7 +10,11 @@
     "stack:down": "docker compose -f docker-compose.test.yml --env-file .env.test down -v",
     "stack:logs": "docker compose -f docker-compose.test.yml --env-file .env.test logs -f",
     "stack:reset-api": "docker compose -f docker-compose.test.yml --env-file .env.test restart api-qa && node scripts/wait-for-health.mjs",
-    "test:api": "vitest run",
+    "test:api:batch1": "vitest run api/01-auth.spec.ts api/02-isolation.spec.ts api/03-schedule.spec.ts api/04-habits.spec.ts api/05-todos.spec.ts",
+    "test:api:batch2": "vitest run api/06-restart-persistence.spec.ts api/07-date-bounds.spec.ts api/08-todo-due-dates.spec.ts api/09-note-sheets.spec.ts api/11-google-auth.spec.ts api/12-todo-patch-fields.spec.ts api/14-production-hardening.spec.ts api/16-day-templates.spec.ts api/17-productive-classification.spec.ts api/18-custom-categories.spec.ts",
+    "test:api:batch3": "vitest run api/13-proxy.spec.ts",
+    "test:api:batch4": "vitest run api/15-password-management.spec.ts",
+    "test:api": "npm run test:api:batch1 && npm run stack:reset-api && npm run test:api:batch2 && npm run stack:reset-api && npm run test:api:batch3 && npm run stack:reset-api && npm run test:api:batch4",
     "test:e2e:batch1": "playwright test --config=e2e/playwright.config.ts e2e/daily-journal.spec.ts e2e/login-gate.spec.ts e2e/month-view-data.spec.ts e2e/note-sheets.spec.ts e2e/time-lock.spec.ts",
     "test:e2e:batch2": "playwright test --config=e2e/playwright.config.ts e2e/notes-save-behavior.spec.ts e2e/todo-due-date.spec.ts e2e/todo-persistence.spec.ts e2e/view-mode-persistence.spec.ts e2e/view-modes.spec.ts",
     "test:e2e:batch3": "playwright test --config=e2e/playwright.config.ts e2e/forgot-password.spec.ts e2e/change-password.spec.ts",
@@ -20,7 +24,7 @@
     "test:e2e:batch7": "playwright test --config=e2e/playwright.config.ts e2e/header-layout.spec.ts",
     "test:e2e:batch8": "playwright test --config=e2e/playwright.config.ts e2e/day-templates.spec.ts",
     "test:e2e:batch9": "playwright test --config=e2e/playwright.config.ts e2e/multi-select-bulk-actions.spec.ts",
-    "test:e2e": "npm run test:e2e:batch1 && npm run stack:reset-api && npm run test:e2e:batch2 && npm run stack:reset-api && npm run test:e2e:batch3 && npm run stack:reset-api && npm run test:e2e:batch4 && npm run stack:reset-api && npm run test:e2e:batch5 && npm run stack:reset-api && npm run test:e2e:batch6 && npm run stack:reset-api && npm run test:e2e:batch7 && npm run stack:reset-api && npm run test:e2e:batch8 && npm run stack:reset-api && npm run test:e2e:batch9 && npm run stack:reset-api && npm run test:e2e:batch10",
+    "test:e2e": "npm run test:e2e:batch1 && npm run stack:reset-api && npm run test:e2e:batch2 && npm run stack:reset-api && npm run test:e2e:batch3 && npm run stack:reset-api && npm run test:e2e:batch4 && npm run stack:reset-api && npm run test:e2e:batch5 && npm run stack:reset-api && npm run test:e2e:batch6 && npm run stack:reset-api && npm run test:e2e:batch7 && npm run stack:reset-api && npm run test:e2e:batch8 && npm run stack:reset-api && npm run test:e2e:batch9 && npm run stack:reset-api && npm run test:e2e:batch10 && npm run stack:reset-api && npm run test:e2e:batch11",
     "test": "npm run test:api && npm run stack:reset-api && npm run test:e2e",
     "prodcheck:up": "docker compose -f docker-compose.test.yml -f docker-compose.prodcheck.yml --env-file .env.test up -d api-qa-prodcheck api-qa-prodcheck-baddb api-qa-prodcheck-noappurl",
     "prodcheck:down": "docker compose -f docker-compose.test.yml -f docker-compose.prodcheck.yml --env-file .env.test rm -sf api-qa-prodcheck api-qa-prodcheck-baddb api-qa-prodcheck-noappurl",
@@ -29,7 +33,8 @@
     "contract:check": "node contract/check-contract-drift.mjs",
     "docs:test-inventory": "node scripts/generate-test-inventory.mjs",
     "typecheck": "tsc --noEmit",
-    "test:e2e:batch10": "playwright test --config=e2e/playwright.config.ts e2e/productive-classification.spec.ts"
+    "test:e2e:batch10": "playwright test --config=e2e/playwright.config.ts e2e/productive-classification.spec.ts",
+    "test:e2e:batch11": "playwright test --config=e2e/playwright.config.ts e2e/custom-categories.spec.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.47.0",

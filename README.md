@@ -33,6 +33,18 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-10-07-qa-custom-categories-and-security-hardening.md](reports/2026-10-07-qa-custom-categories-and-security-hardening.md)
+  — complete retest of the largest change set yet: custom task categories (full CRUD, soft-delete/restore,
+  system protection, color/icon customization), replacing the fixed hard-coded category list everywhere in
+  the app, plus a security fix (the `proxy-addr` critical advisory, backend UUID validation, Node 22). **Two
+  new High findings block promotion: Finding 46** — a category change made during an outage (even creating
+  a brand-new one) is silently undone on the next login, because `syncCategoriesWithApi()` has no
+  pending-save protection at all, unlike the fix already shipped for day templates; **Finding 47** — `PUT`
+  can archive the protected system "General" category even though `DELETE` correctly refuses. Everything
+  else — dynamic category integration, cascading rename, cross-user isolation across a user switch without
+  reload, the login-gate-blocking bug fix, and the security fixes — all confirmed working. Also noted: the
+  Node 22 Docker upgrade doesn't reach real production, which deploys via PM2 directly on the host, not
+  this Docker image. 292/292 checks twice, 14/14 production-mode.
 - [2026-10-06-qa-productive-classification-release.md](reports/2026-10-06-qa-productive-classification-release.md)
   — **hold promotion of `ff54b82`.** Productive classification, the bulk toggle, the Work Effectiveness KPI and
   the Settings pills all work in the UI, and regression is clean (152 API + 109 E2E ×2, no retries). Blocking:
@@ -324,6 +336,18 @@ passing at exactly 50 by luck. Fixed by moving the four header-layout/version te
 file) into their own `e2e/header-layout.spec.ts` / `test:e2e:batch7`. When counting a batch's budget
 going forward, count 2 per `registerAndLoginViaUI()` call and 1 per bare authenticated-app page load,
 not 1 per registration.
+
+**Update 2026-10-07 — the same lesson applies to `test:api`, not just the E2E batches.** `vitest run`
+(no batching) ran every `api/*.spec.ts` file against one shared container with no reset in between,
+which was safe while the suite was small. It quietly grew past the 50-attempt budget once
+`api/18-custom-categories.spec.ts` and the other additions landed: a careful recount found 47 total
+`/api/auth/*` hits across just the non-isolated files (every call under `/api/auth`, not only
+`register`/`login` — `/auth/me`, `/auth/config`, `/auth/google` all share the same limiter), which is
+too close to the edge to trust as the suite keeps growing. `api/13-proxy.spec.ts` and
+`api/15-password-management.spec.ts` were already known to need isolation (see above); `test:api` is
+now four batches (`test:api:batch1`-`batch4`) with a `stack:reset-api` between each, the same pattern
+as the E2E chain. When adding a new `api/` file, count every `/api/auth/*` hit it makes (including
+ones reached via a shared helper like `registerTestUser()`) and keep each batch comfortably under 50.
 
 **Verifying `NODE_ENV=production`-only behavior** (error-message masking, and the removal of every
 route's fallback to the in-memory store on a DB failure — see commit 1be7769) needs two extra,

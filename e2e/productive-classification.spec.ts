@@ -132,23 +132,30 @@ test.describe('Work Effectiveness KPI', () => {
   });
 });
 
+/**
+ * UPDATE 2026-10-07 (8e8ee1a): the dedicated "Productive Categories" pills UI
+ * (`#settingsProductiveCategoriesPills`) was removed and replaced by a per-category "⚡ Productive /
+ * Standard" toggle button inside the new Category Manager (`.category-badge-prod-btn`,
+ * `data-action="toggle-prod"`). This test was rewritten against the new control — same behaviour
+ * (toggle a category's productive status, confirm it persists across a reload), different UI.
+ */
 test.describe('productive categories in Settings', () => {
-  test('toggling a category pill changes its productive status and the High Impact badge in analytics', async ({
-    page,
-  }) => {
+  test('toggling a category\'s Productive/Standard badge persists across a reload', async ({ page }) => {
     await registerAndLoginViaUI(page);
     await page.click('.nav-btn[data-view="settings"]');
-    const healthPill = page.locator('#settingsProductiveCategoriesPills .prod-cat-pill[data-category="Health"]');
-    await expect(healthPill).not.toHaveClass(/active/);
-    await healthPill.click();
-    await expect(healthPill).toHaveClass(/active/);
+    await page.waitForSelector('#settingsCategoriesList');
+    const healthProdBtn = page.locator('.category-manage-row[data-name="Health"] [data-action="toggle-prod"]');
+    await expect(healthProdBtn).toHaveClass(/is-standard/);
+    await healthProdBtn.click();
+    await expect(healthProdBtn).toHaveClass(/is-prod/);
 
     await page.reload();
     await page.waitForSelector('#app:not([style*="display: none"])');
     await page.click('.nav-btn[data-view="settings"]');
-    await expect(page.locator('#settingsProductiveCategoriesPills .prod-cat-pill[data-category="Health"]')).toHaveClass(
-      /active/,
-    );
+    await page.waitForSelector('#settingsCategoriesList');
+    await expect(
+      page.locator('.category-manage-row[data-name="Health"] [data-action="toggle-prod"]'),
+    ).toHaveClass(/is-prod/);
   });
 });
 

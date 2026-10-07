@@ -6,14 +6,14 @@
 # one; DayFlow's Node API normally runs directly on the host via `npm run dev` / `npm start`, per
 # doc/DEPLOYMENT_LIGHTSAIL.md — nginx + a containerized API is how QA chooses to test it so the
 # suite runs against the same reverse-proxy topology production uses). See ARCHITECTURE.md §3.
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM node:20-alpine
+FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/package*.json ./

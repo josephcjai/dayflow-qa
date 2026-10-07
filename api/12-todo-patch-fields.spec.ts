@@ -118,9 +118,14 @@ describe('PATCH /api/todos/:id — extended fields (text, priority, category)', 
     expect(item.category).toBe('Health');
   });
 
-  it('a non-UUID-shaped id is rejected with 404, not a 500 from a Postgres type-cast error', async () => {
+  // UPDATE 2026-10-07 (0dcc21b): the route now validates the id's shape itself before touching the
+  // database, and returns 400 for a malformed id instead of letting an unguarded query fail and
+  // fall through to 404. 400 is the more correct status for malformed input; the old 404
+  // expectation was itself a symptom of the gap this commit closed, not a contract this suite
+  // should keep. Updated to match.
+  it('a non-UUID-shaped id is rejected with 400 (clean validation, not a 500 from a Postgres type-cast error)', async () => {
     const res = await user.client.patch('/todos/not-a-real-uuid', { text: 'x' });
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(400);
   });
 
   it("cross-user: B patching A's todo's text/priority/category by known ID does not change it", async () => {

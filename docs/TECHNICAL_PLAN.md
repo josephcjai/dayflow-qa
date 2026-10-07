@@ -593,6 +593,37 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   flakiness; fixed by dismissing that editor before asserting, the same way an existing pre-commit
   test already does. 248/248 checks twice, 14/14 production-mode. See the 2026-10-04 report.
 
+  UPDATE 2026-10-07 (`75f28e2`), complete retest of the largest change set yet — custom task
+  categories (`8e8ee1a`) replacing the fixed, hard-coded category list used throughout the app with
+  a real per-user PostgreSQL-backed CRUD resource (`user_categories`), plus a security fix
+  (`0dcc21b`: the `proxy-addr` critical advisory, backend UUID validation, Node 22) and two
+  follow-up fixes (`b0ce8c2` for a login-blocking syntax error the categories commit shipped with,
+  `75f28e2` for category isolation across a user switch without reload). **Everything works except
+  two new High findings.** Category CRUD, soft-delete/restore, system protection (General cannot be
+  renamed or deleted), dynamic integration (task modal, bulk menu, cascading rename to existing
+  slots/todos), and the login-gate and isolation fixes all confirmed working live. **46 (High)** —
+  `syncCategoriesWithApi()` has *no* pending-save protection at all (not even the kind
+  `syncDayTemplatesFromApi()` uses for day templates), so any category change made during an outage
+  — including creating a brand-new one — is silently undone on the very next login; more exposed
+  than Finding 44 ever was. **47 (High)** — `PUT /api/categories/:id` can archive the protected
+  system "General" category via `{isArchived: true}`, even though `DELETE` correctly refuses to.
+  Also noted: the Node 22 Docker upgrade doesn't reach real production, which deploys via PM2
+  directly on the host per the deployment runbooks, not this Docker image — recommend the runbook
+  check the host's own Node version. New `api/18-custom-categories.spec.ts` (11 tests, including the
+  Finding 47 `it.fails()` marker), 3 new isolation cases in `api/02-isolation.spec.ts`, 2 new UUID-
+  validation tests in `api/04-habits.spec.ts`/`api/05-todos.spec.ts`, new
+  `e2e/custom-categories.spec.ts` (8 tests, own `test:e2e:batch11`, including 2 `test.fail()`
+  markers for Finding 46). One pre-existing API test's 404-on-malformed-id expectation was stale
+  against the new, more correct 400 — updated. Two pre-existing E2E tests broke on intentional UI
+  changes, not regressions: `.category-tag` now prefixes an icon (updated to `toContainText`), and
+  the old "Productive Categories" pills UI was fully replaced by a per-category toggle in the new
+  Category Manager (test rewritten against the new control). `test:api` itself needed batching for
+  the first time — the suite had quietly grown past its own 50-attempt auth budget; split into four
+  batches with resets between them, the same pattern already used for the E2E chain. Caught and
+  corrected a near-miss where this round's testing would otherwise have silently run against the
+  in-memory fallback store instead of the real (unmigrated) database. 292/292 checks twice, 14/14
+  production-mode. See the 2026-10-07 report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage

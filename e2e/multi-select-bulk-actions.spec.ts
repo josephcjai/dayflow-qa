@@ -6,6 +6,12 @@ import { registerAndLoginViaUI } from './fixtures.js';
  * actions, and day template cloud persistence"). Covers Ctrl+Click / Shift+Click multi-selection,
  * the floating bulk action bar (status, category, task assignment, clear), and Ctrl+Z/Ctrl+Y
  * undo/redo for bulk operations — all new in this commit.
+ *
+ * UPDATE 2026-10-07 (8e8ee1a): the custom-categories commit changed `.category-tag` to render the
+ * category's icon before its name (e.g. "🏃 Health"), not just the bare name. The category-tag
+ * assertions below were updated from an exact `toHaveText(name)` to `toContainText(name)` to match
+ * — the icon prefix is an intentional UI change, not something these bulk-action tests are
+ * responsible for pinning down.
  */
 async function addTask(page: import('@playwright/test').Page, nth: number, title: string) {
   const cell = page.locator('td.slot-cell').nth(nth);
@@ -118,8 +124,8 @@ test.describe('bulk actions on a multi-selection', () => {
     await expect(page.locator('#bulkCategoryMenu')).toBeVisible();
     await page.locator('#bulkCategoryMenu .bulk-cat-item[data-category="Health"]').click();
 
-    await expect(page.locator(`.slot-cell[data-slot-key="${keyA}"] .category-tag`)).toHaveText('Health');
-    await expect(page.locator(`.slot-cell[data-slot-key="${keyB}"] .category-tag`)).toHaveText('Health');
+    await expect(page.locator(`.slot-cell[data-slot-key="${keyA}"] .category-tag`)).toContainText('Health');
+    await expect(page.locator(`.slot-cell[data-slot-key="${keyB}"] .category-tag`)).toContainText('Health');
   });
 
   test('bulk Assign Task sets the same task name and category across all selected slots', async ({ page }) => {
@@ -136,7 +142,7 @@ test.describe('bulk actions on a multi-selection', () => {
 
     await expect(page.locator(`.slot-cell[data-slot-key="${keyA}"]`)).toContainText('Deep Work Block');
     await expect(page.locator(`.slot-cell[data-slot-key="${keyB}"]`)).toContainText('Deep Work Block');
-    await expect(page.locator(`.slot-cell[data-slot-key="${keyA}"] .category-tag`)).toHaveText('Learning');
+    await expect(page.locator(`.slot-cell[data-slot-key="${keyA}"] .category-tag`)).toContainText('Learning');
   });
 
   test('bulk Clear empties every selected slot after confirming', async ({ page }) => {
