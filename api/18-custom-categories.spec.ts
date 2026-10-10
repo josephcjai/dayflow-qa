@@ -137,17 +137,24 @@ describe('custom categories API (GET/POST/PUT/DELETE /api/categories)', () => {
     expect(res.status).toBe(404);
   });
 
-  /**
-   * KNOWN DEFECT (Finding 47, High) — `DELETE /api/categories/:id` correctly refuses to archive the
-   * system "General" category, but `PUT /api/categories/:id` has no equivalent check: sending
-   * `{ isArchived: true }` archives it anyway, through the same `COALESCE` update that handles
-   * ordinary field edits. Confirmed live against the real database. `it.fails()` asserts the correct
-   * behaviour (PUT refuses exactly like DELETE does) and will flip loudly once fixed.
-   */
-  it.fails('PUT cannot archive the system "General" category either (Finding 47)', async () => {
+  // UPDATE 2026-10-10: fixed in commit 17f3ca4. PUT now carries the same isSystem/isArchived
+  // guard DELETE already had (in both the Postgres path and the in-memory fallback), confirmed
+  // live against the real database. Converted from `it.fails()` to a normal test.
+  it('PUT cannot archive the system "General" category either (Finding 47)', async () => {
     const list = await user.client.get('/categories');
     const general = list.body.categories.find((c: any) => c.name === 'General');
     const res = await user.client.request('PUT', `/categories/${general.id}`, { isArchived: true });
     expect(res.status).toBe(400);
+  });
+
+  // UPDATE 2026-10-10: added alongside the Finding 47 retest. 0dcc21b had gated this category
+  // route's malformed-id check behind NODE_ENV === 'production' (unlike habits/todos, which
+  // validate unconditionally); 17f3ca4 removes that gate so a malformed id is a clean 400 in
+  // every environment.
+  it('PUT and DELETE on a malformed (non-UUID) category id return 400 unconditionally, not just in production', async () => {
+    const put = await user.client.request('PUT', '/categories/not-a-real-uuid', { name: 'x' });
+    expect(put.status).toBe(400);
+    const del = await user.client.delete('/categories/not-a-real-uuid');
+    expect(del.status).toBe(400);
   });
 });

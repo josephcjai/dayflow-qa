@@ -624,6 +624,29 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   in-memory fallback store instead of the real (unmigrated) database. 292/292 checks twice, 14/14
   production-mode. See the 2026-10-07 report.
 
+  UPDATE 2026-10-10 (`17f3ca4`), retest of the dev team's reply to the 2026-10-07 report. Both High
+  findings are fixed and confirmed live. **46** — `syncCategoriesWithApi()` (`src/js/state.js`) now
+  carries the same mutex + pending-save-queue + final-merge pattern already proven for day templates
+  (Finding 44): every mutation handler in `settings.js` marks a pending save before its background
+  API call, and `mergeCategoriesWithPending()` overlays any still-pending entries over the server's
+  response at every point `STATE.categories` gets assigned from a fetch — the sync's own final
+  commit, the week-data sync path, and the storage-load path — including synthesizing a brand-new
+  category that never reached the server at all. Confirmed live for all 5 mutation types (rename,
+  create, archive, restore, productive-toggle), not just the 2 originally reported; 3 isolated
+  zero-retry repeats showed no flakiness. **47** — `PUT /api/categories/:id` now carries the same
+  `isSystem`/`isArchived` guard `DELETE` already had, in both the Postgres path and the in-memory
+  fallback; confirmed live against the real database. A related consistency fix also verified: the
+  category routes' malformed-id check, previously gated behind `NODE_ENV === 'production'`, is now
+  unconditional like the habit and todo routes — confirmed with a 400 in both a normal and a real
+  `NODE_ENV=production` container. Converted both known-defect markers (the `it.fails()` in
+  `api/18-custom-categories.spec.ts`, 2 `test.fail()`s in `e2e/custom-categories.spec.ts`) to normal
+  tests, and added 3 new E2E tests for the previously-unverified outage paths (archive, restore,
+  productive-toggle) plus 1 new API test for the unconditional UUID check. Also reviewed this round:
+  the new `docs/API_DOCUMENTATION.md` §7 (`/api/categories`) matches live behavior exactly, and the
+  new deployment-runbook Step 5.3.1 (host Node version check via NVM) is correctly placed before the
+  build/`pm2 reload` steps that would need it. 296/296 checks twice (up from 292 — the 4 new tests),
+  14/14 production-mode. See the 2026-10-10 report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage

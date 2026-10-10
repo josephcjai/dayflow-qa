@@ -33,6 +33,14 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-10-10-qa-retest-findings-46-47-and-production-readiness.md](reports/2026-10-10-qa-retest-findings-46-47-and-production-readiness.md)
+  — retest of the dev team's reply to the 2026-10-07 report. **Both High findings fixed and verified
+  live: Finding 46** (category outage/sync data loss) now protected by the same pending-save-queue
+  pattern used for day templates, confirmed for all 5 mutation types, not just the 2 originally
+  reported; **Finding 47** (`PUT` bypassing system-category archive protection) now carries the same
+  guard `DELETE` already had. Also verified: UUID validation on categories is now unconditional
+  (matching habits/todos), the new API docs section and deployment-runbook Node-version step are
+  both accurate. **Recommend promotion.** 296/296 checks twice, 14/14 production-mode.
 - [2026-10-07-qa-custom-categories-and-security-hardening.md](reports/2026-10-07-qa-custom-categories-and-security-hardening.md)
   — complete retest of the largest change set yet: custom task categories (full CRUD, soft-delete/restore,
   system protection, color/icon customization), replacing the fixed hard-coded category list everywhere in

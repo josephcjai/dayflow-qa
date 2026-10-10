@@ -157,20 +157,19 @@ test.describe('category isolation across a user switch without a page reload', (
 });
 
 /**
- * KNOWN DEFECT (Finding 46, High) — `syncCategoriesWithApi()` (`state.js`/`settings.js`) fetches
- * the server's category list and unconditionally overwrites `STATE.categories` with it, on every
- * login. Every category mutation (create, rename, archive, restore, productive toggle) updates
- * local state optimistically and syncs to the server in the background with only a
- * `console.warn` on failure — there is no pending-save queue at all, not even the kind
- * `syncDayTemplatesFromApi()` uses to protect a brand-new template created during an outage (see
- * the fixed Finding 44). So ANY category change made during an outage, including creating a
- * brand-new category, is silently undone the next time the app syncs — which happens on every
- * login. Confirmed live against the real database. `test.fail()` asserts the correct behaviour
- * (the change survives) and will flip loudly once fixed.
+ * UPDATE 2026-10-10: fixed in commit 17f3ca4 (`src/js/state.js`). `syncCategoriesWithApi()` now
+ * uses the same mutex + pending-save-queue + final-merge pattern already proven for day templates
+ * (Finding 44): every mutation handler in `settings.js` marks a pending save before its background
+ * API call and clears it on success, and `mergeCategoriesWithPending()` overlays any still-pending
+ * entries over the server's response at every point `STATE.categories` is assigned from a fetch
+ * (the sync's final commit, the week-data sync path, and the storage-load path) — including
+ * synthesizing a brand-new category that never reached the server at all. Confirmed live against
+ * the real, migrated database for all 5 mutation types: rename and create here; archive, restore,
+ * and productive-toggle in the dedicated describe block below. Converted from `test.fail()` to
+ * normal tests.
  */
-test.describe('KNOWN DEFECT (Finding 46, High): a category change made during an outage is undone on the next sync', () => {
-  test('renaming an existing category during an outage does not survive a reload', async ({ page }) => {
-    test.fail();
+test.describe('a category change made during an outage survives the next sync (Finding 46, fixed)', () => {
+  test('renaming an existing category during an outage survives a reload', async ({ page }) => {
     await registerAndLoginViaUI(page);
     await openSettings(page);
     await page.waitForTimeout(1200);
@@ -187,10 +186,10 @@ test.describe('KNOWN DEFECT (Finding 46, High): a category change made during an
     await page.waitForTimeout(1500);
 
     await expect(page.locator('#settingsCategoriesList')).toContainText('Renamed During Outage');
+    await expect.poll(() => serverCategoryNames(page)).toContain('Renamed During Outage');
   });
 
-  test('a brand-new category created during an outage does not survive a reload', async ({ page }) => {
-    test.fail();
+  test('a brand-new category created during an outage survives a reload', async ({ page }) => {
     await registerAndLoginViaUI(page);
     await openSettings(page);
     await page.waitForTimeout(1200);
@@ -207,5 +206,81 @@ test.describe('KNOWN DEFECT (Finding 46, High): a category change made during an
     await page.waitForTimeout(1500);
 
     await expect(page.locator('#settingsCategoriesList')).toContainText('Created During Outage');
+    await expect.poll(() => serverCategoryNames(page)).toContain('Created During Outage');
+  });
+
+  test('archiving a category during an outage survives a reload', async ({ page }) => {
+    await registerAndLoginViaUI(page);
+    await openSettings(page);
+    await page.waitForTimeout(1200);
+
+    await page.route('**/api/categories/**', (route) => route.abort('failed'));
+    await page.locator('.category-manage-row[data-name="Travel"] .btn-del-cat').click();
+    await page.click('#confirmArchiveCategoryBtn');
+    await expect(page.locator('#settingsCategoriesList')).not.toContainText('Travel');
+
+    await page.unroute('**/api/categories/**');
+    await page.reload();
+    await openSettings(page);
+    await page.waitForTimeout(1500);
+
+    await expect(page.locator('#settingsCategoriesList')).not.toContainText('Travel');
+    await expect.poll(() => serverCategoryNames(page)).not.toContain('Travel');
+    const token = await page.evaluate(() => localStorage.getItem('dayflow_token'));
+    const res = await page.request.get('/api/categories?includeArchived=true', { headers: { Authorization: `Bearer ${token}` } });
+    const travel = (await res.json()).categories.find((c: any) => c.name === 'Travel');
+    expect(travel?.isArchived).toBe(true);
+  });
+
+  test('restoring an archived category during an outage survives a reload', async ({ page }) => {
+    await registerAndLoginViaUI(page);
+    await openSettings(page);
+    await page.waitForTimeout(1000);
+
+    await page.locator('.category-manage-row[data-name="Travel"] .btn-del-cat').click();
+    await page.click('#confirmArchiveCategoryBtn');
+    await expect(page.locator('#settingsCategoriesList')).not.toContainText('Travel');
+    await page.click('#toggleArchivedCategoriesBtn');
+    await expect(page.locator('#archivedCategoriesList')).toContainText('Travel');
+
+    await page.route('**/api/categories/**', (route) => route.abort('failed'));
+    await page.locator('#archivedCategoriesList .category-manage-row[data-name="Travel"] [data-action="unarchive"]').click();
+    await expect(page.locator('#settingsCategoriesList')).toContainText('Travel');
+
+    await page.unroute('**/api/categories/**');
+    await page.reload();
+    await openSettings(page);
+    await page.waitForTimeout(1500);
+
+    await expect(page.locator('#settingsCategoriesList')).toContainText('Travel');
+    await expect.poll(() => serverCategoryNames(page)).toContain('Travel');
+  });
+
+  test('toggling productive status during an outage survives a reload', async ({ page }) => {
+    await registerAndLoginViaUI(page);
+    await openSettings(page);
+    await page.waitForTimeout(1000);
+
+    const healthRow = page.locator('.category-manage-row[data-name="Health"]');
+    const prodBtn = healthRow.locator('[data-action="toggle-prod"]');
+    const wasProd = (await prodBtn.getAttribute('class'))?.includes('is-prod') ?? false;
+
+    await page.route('**/api/categories/**', (route) => route.abort('failed'));
+    await prodBtn.click();
+    await page.waitForTimeout(300);
+
+    await page.unroute('**/api/categories/**');
+    await page.reload();
+    await openSettings(page);
+    await page.waitForTimeout(1500);
+
+    const finalClass = await healthRow.locator('[data-action="toggle-prod"]').getAttribute('class');
+    const finalIsProd = finalClass?.includes('is-prod') ?? false;
+    expect(finalIsProd).toBe(!wasProd);
+
+    const token = await page.evaluate(() => localStorage.getItem('dayflow_token'));
+    const res = await page.request.get('/api/categories', { headers: { Authorization: `Bearer ${token}` } });
+    const serverHealth = (await res.json()).categories.find((c: any) => c.name === 'Health');
+    expect(serverHealth.isProductive).toBe(finalIsProd);
   });
 });
