@@ -647,6 +647,31 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   build/`pm2 reload` steps that would need it. 296/296 checks twice (up from 292 — the 4 new tests),
   14/14 production-mode. See the 2026-10-10 report.
 
+  UPDATE 2026-10-10 (`d2554d5`), new feature: customizable notification active-hours window, quiet
+  hours (full silence or sound-muted-only), weekend silence, and a productive-tasks-only alert
+  filter (`src/js/notifications.js`, `src/js/settings.js`). Entirely client-side - `USER_SETTINGS`
+  is localStorage-only, no server route exists for it at all, so none of the outage/pending-save
+  concerns that apply to categories/templates/slots are relevant here. No defects found; everything
+  tested works as designed. Verified the suppression logic
+  (`getNotificationSuppressionState`/`isQuietHoursActive`) directly via the module's own exported
+  functions (both take an explicit, optional "now" parameter made for exactly this) for every case:
+  default window, sound-only mode, a manually-configured overnight window (unreachable via any of
+  the 4 quick presets, only by picking the two hour dropdowns independently), the window disabled
+  entirely, weekend mute (including its precedence over the productive filter), and the
+  productive-only filter itself. Verified the real alert-dispatch path too (`checkScheduleAlerts()`
+  called directly against an injected schedule slot), confirming weekend mute actually blocks the
+  toast and that "Sound Muted Only" mode still shows it (only full-silence mode blocks the toast
+  itself; sound-only only gates the audio chime) - a real, distinct code path from the weekend-mute
+  tests. Settings UI (presets, custom hour selection, persistence of all 5 new fields) and the header
+  bell icon's moon indicator both verified live. Found and worked around two Playwright/Chromium
+  test-infrastructure quirks along the way, neither a product defect: `context.grantPermissions`
+  updates the Permissions API but not the legacy `Notification.permission` getter this app actually
+  reads (worked around with an init-script stub); and this app's `.switch-toggle` checkboxes are
+  intentionally zero-size by CSS app-wide (the visible control is the sibling `.slider` span) and
+  must be clicked via that visible sibling, not `.check()`/`.uncheck()` on the native input. New
+  `e2e/notification-quiet-hours.spec.ts` (20 tests, own `test:e2e:batch12`). 316/316 checks twice
+  (up from 296), 14/14 production-mode. See the 2026-10-10 notification-quiet-hours report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage

@@ -33,6 +33,15 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-10-10-qa-notification-quiet-hours.md](reports/2026-10-10-qa-notification-quiet-hours.md) — new
+  feature test of commit `d2554d5`: customizable active-hours notification window, quiet hours (full
+  silence or sound-muted-only), weekend silence, and a productive-tasks-only alert filter. **No defects
+  found — recommend promotion.** Purely client-side/localStorage, no server route at all. Found and
+  worked around two Playwright/Chromium test-infrastructure quirks (CDP permission grants don't reach
+  the legacy `Notification.permission` getter; this app's custom toggle switches are intentionally
+  zero-size by CSS) — both are testing-environment issues, not product bugs. New
+  `e2e/notification-quiet-hours.spec.ts` (20 tests, own `test:e2e:batch12`). 316/316 checks twice, 14/14
+  production-mode.
 - [2026-10-10-qa-retest-findings-46-47-and-production-readiness.md](reports/2026-10-10-qa-retest-findings-46-47-and-production-readiness.md)
   — retest of the dev team's reply to the 2026-10-07 report. **Both High findings fixed and verified
   live: Finding 46** (category outage/sync data loss) now protected by the same pending-save-queue
