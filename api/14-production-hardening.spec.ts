@@ -56,9 +56,10 @@ describe('Production hardening — Helmet, 404 fallback, health check, payload l
   // UPDATE 2026-09-30 (21b96d5): bumped again, 2.5.0 -> 2.6.0, for the v2.6.0 release. Same
   // intentional-bump situation, not a regression — this hard-coded expectation needs updating on
   // every version release; that's expected maintenance for this test, not suite fragility.
+  // UPDATE 2026-11-02 (464aa4d): bumped 2.8.0 -> 2.9.0 for the v2.9.0 release.
   it('the base info endpoint reflects the new version and the Google auth endpoint', async () => {
     const res = await api.get('');
-    expect(res.body.version).toBe('2.8.0');
+    expect(res.body.version).toBe('2.9.0');
     expect(res.body.endpoints.auth).toMatch(/POST \/google/);
   });
 
@@ -69,10 +70,11 @@ describe('Production hardening — Helmet, 404 fallback, health check, payload l
   // UPDATE 2026-09-30 (21b96d5): version bumped again to 2.6.0 for the v2.6.0 release; hard-coded
   // expectation updated to match. The two endpoints still agree (confirmed live), which is the
   // actual point of this test — the exact version number is secondary.
+  // UPDATE 2026-11-02 (464aa4d): bumped 2.8.0 -> 2.9.0 for the v2.9.0 release.
   it('the health endpoint and the base info endpoint report the same service version (Finding 37, fixed)', async () => {
     const root = await api.get('');
     const health = await api.get('/health');
     expect(health.body.version).toBe(root.body.version);
-    expect(root.body.version).toBe('2.8.0');
+    expect(root.body.version).toBe('2.9.0');
   });
 });

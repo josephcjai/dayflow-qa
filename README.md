@@ -33,6 +33,18 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-11-02-qa-account-admin-and-legal-pages.md](reports/2026-11-02-qa-account-admin-and-legal-pages.md)
+  — the largest batch yet, 9 commits: self-service account deletion (GDPR/Google Play compliance), a new
+  server-side admin CLI (`disable`/`enable`/`reset-password`/`delete-user`/`stats`/`users`/`user`), full-page
+  legal docs (About/Terms/Privacy) with instant client-side tab switching, a layout bug fix, and a
+  deliberate Node 22 → 20 revert to match the real production host. **Account deletion and every admin CLI
+  command work correctly and fully cascade. Three new findings: Finding 48 (High)** — suspending an account
+  (meant to be reversible) destroys any locally-pending, not-yet-synced data by reusing the same
+  irreversible purge routine as permanent account deletion; **Finding 49 (Low)** — a disabled account's
+  login response is ~10x faster than any other case, leaking suspension status via timing, a narrower
+  repeat of Finding 26; **Finding 50 (Low)** — the dev repo's own `schema.sql` (documented as the "Primary
+  Schema File") is missing the new `users.is_disabled` column `migrate.ts` adds, the exact drift class a
+  standing guard was built to catch after a prior real incident. 334/334 checks twice, 14/14 production-mode.
 - [2026-10-10-qa-notification-quiet-hours.md](reports/2026-10-10-qa-notification-quiet-hours.md) — new
   feature test of commit `d2554d5`: customizable active-hours notification window, quiet hours (full
   silence or sound-muted-only), weekend silence, and a productive-tasks-only alert filter. **No defects

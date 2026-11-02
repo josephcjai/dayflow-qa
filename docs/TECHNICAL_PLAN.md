@@ -672,6 +672,52 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   `e2e/notification-quiet-hours.spec.ts` (20 tests, own `test:e2e:batch12`). 316/316 checks twice
   (up from 296), 14/14 production-mode. See the 2026-10-10 notification-quiet-hours report.
 
+  UPDATE 2026-11-02 (`fe8dde3`), the largest batch yet — 9 commits: self-service account deletion
+  (`33fea05`, GDPR/Google Play compliance — `DELETE /api/auth/account`, alias `/me`), a new
+  server-side admin CLI (`6b6e0b8`, `server/src/admin/cli.ts`: `stats`/`users`/`user`/`disable`/
+  `enable`/`reset-password`/`delete-user`, zero HTTP surface by design), full-page legal docs
+  (About/Terms/Privacy) with instant client-side tab switching (`33fea05`/`9e9d66b`/`fe8dde3`), a
+  layout bug fix (`558899b`), and a deliberate Node 22 → 20 revert (`0c9b584`/`7c6e27d`) to match
+  the real Lightsail host and avoid impacting the coexisting HelpFinder4U app — QA's own harness
+  Dockerfile reverted to match. **Account deletion (both the password and Google-only/no-password
+  confirmation paths) and every admin CLI command verified live, including full cascade across all
+  8 related tables** — confirmed by direct Postgres inspection, not just a 200 response. Three new
+  findings. **48 (High)** — `purgeAllUserData()`, which the account-DELETION flow correctly uses to
+  irrecoverably wipe local data, is ALSO invoked when a mere suspension (403) is detected
+  client-side; the admin CLI's own `enable` command and help text describe suspension as reversible,
+  but any locally-pending, not-yet-synced edit (e.g. a category created during an outage,
+  Finding 46's protected case) is permanently destroyed the moment the next request 403s, with no
+  way back even after re-enabling. **49 (Low)** — `/login`'s new `is_disabled` check returns 403
+  before the bcrypt-compare step Finding 26 made unconditional, so a disabled account's login
+  response is ~10x faster (~10ms vs ~70-100ms) than any other case, leaking suspension status via
+  timing — a narrower repeat of Finding 26's own bug class; `forgot-password`'s equivalent check
+  does NOT have this problem (correctly merged into the same slow path as an unknown email).
+  **50 (Low)** — the dev repo's own `server/src/db/schema.sql`, documented as the "Primary Schema
+  File", is missing the new `users.is_disabled` column `migrate.ts` adds via `ALTER TABLE ... ADD
+  COLUMN IF NOT EXISTS` — exactly the drift class `schema:check` was built to catch after a past
+  real incident ("this is exactly how forgot-password ended up returning 500 for every existing
+  account"); not currently reachable in production (its `docker-compose.prod.yml` always runs
+  `migrate.js` before `server.js`, never schema.sql directly) but a real risk for any environment
+  that initializes from schema.sql alone. Also noted: 2 dependency vulnerabilities newly disclosed
+  against pre-existing pinned versions (`body-parser` DoS, high; `qs` DoS, moderate) — not
+  introduced by this batch, flagged for the next dependency-hygiene pass. Node 22 → 20 confirmed
+  functionally safe live (Google Auth's `engines: node >=22` is advisory-only; the full
+  `api/11-google-auth.spec.ts` suite and a live malformed-credential probe both pass unchanged).
+  New `api/19-account-management.spec.ts` (11 tests, own `test:api:batch5`), 1 new `it.fails()` for
+  Finding 49 in `api/15-password-management.spec.ts`, and `e2e/account-deletion-and-legal.spec.ts`
+  (6 tests including 1 `test.fail()` for Finding 48, own `test:e2e:batch13`). New shared helpers
+  `shared/adminCli.ts` and `shared/googleOnlyAccount.ts` (the latter the same kind of deliberate
+  black-box exception as `shared/legacyAccount.ts`, simulating a Google-OAuth-only account this
+  environment has no real Google credential to produce). Caught and fixed two QA-side gaps: the
+  nginx mount in `docker-compose.test.yml` only allow-listed `index.html`/`src/` (production's own
+  nginx serves the whole tree, so this never bit production) — `/terms.html` was silently 200-ing
+  with `index.html`'s content instead of 404ing or serving its own; and
+  `e2e/notification-quiet-hours.spec.ts` hardcoded the previous round's `?v=2.9.29` cache-busting
+  string, which silently started resolving a stale, separately-cached module instance once this
+  round bumped the version to `2.10.2`, failing 7 of its 20 tests — fixed by reading the live
+  page's own script tag at runtime instead, so it can't drift again. 334/334 checks twice (up from
+  316), 14/14 production-mode. See the 2026-11-02 account-admin-and-legal-pages report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage

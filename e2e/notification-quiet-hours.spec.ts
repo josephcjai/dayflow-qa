@@ -13,9 +13,13 @@ import { registerAndLoginViaUI } from './fixtures.js';
  * running module inside the page, rather than only through the UI. Both take the "current time" as
  * an explicit, optional parameter specifically to make this possible — calling them this way is
  * deterministic and avoids any dependency on real wall-clock time. The module is imported at the
- * exact versioned URL the app itself uses (`?v=2.9.29`), so it resolves to the SAME live module
- * instance the running app already has — not a separate copy — meaning `USER_SETTINGS` reflects
- * whatever was last saved through the real Settings UI.
+ * exact versioned URL the app itself uses, so it resolves to the SAME live module instance the
+ * running app already has — not a separate copy — meaning `USER_SETTINGS` reflects whatever was
+ * last saved through the real Settings UI. The cache-busting version changes on every release
+ * (first caught this round — 2026-11-02's commit batch bumped it from `2.9.29` to `2.10.2`, and
+ * the old hardcoded value silently started resolving to a STALE, separately-cached module
+ * instance with its own unrelated `USER_SETTINGS`, failing 7 of this file's 20 tests), so the
+ * version is read from the live page's own script tag at runtime instead of hardcoded.
  *
  * `page.clock` (already used in e2e/now-indicator.spec.ts) is used for the bell-icon and real-alert
  * integration tests, since `updateNotificationBellUI()` and `checkScheduleAlerts()` both read
@@ -38,27 +42,39 @@ async function clickSwitchToggle(page: Page, checkboxId: string) {
   await page.locator(`label:has(#${checkboxId}) .slider`).click();
 }
 
+// Reads the cache-busting version straight off the live page's own <script> tag, rather than
+// hardcoding it, so this never silently drifts onto a stale, separately-cached module instance
+// again the next time the app's asset version bumps.
+async function appModuleUrl(page: Page, moduleName: string): Promise<string> {
+  return page.evaluate((name) => {
+    const script = document.querySelector('script[src*="app.js"]') as HTMLScriptElement | null;
+    const src = script?.getAttribute('src') ?? '';
+    const version = src.split('?v=')[1] ?? '';
+    return `/src/js/${name}.js${version ? `?v=${version}` : ''}`;
+  }, moduleName);
+}
+
 async function callSuppression(
   page: Page,
   nowIso: string,
   slotData: Record<string, unknown> | null = null,
 ): Promise<{ suppressed: boolean; reason: string | null; soundOnly: boolean }> {
+  const notificationsModuleUrl = await appModuleUrl(page, 'notifications');
   return page.evaluate(
-    async ({ nowIso, slotData }) => {
-      const notificationsModuleUrl: string = '/src/js/notifications.js?v=2.9.29';
+    async ({ nowIso, slotData, notificationsModuleUrl }) => {
       const mod: any = await import(notificationsModuleUrl);
       return mod.getNotificationSuppressionState(new Date(nowIso), slotData);
     },
-    { nowIso, slotData },
+    { nowIso, slotData, notificationsModuleUrl },
   );
 }
 
 async function saveNotifySettings(page: Page, overrides: Record<string, unknown>) {
-  await page.evaluate(async (overrides) => {
-    const settingsModuleUrl: string = '/src/js/settings.js?v=2.9.29';
+  const settingsModuleUrl = await appModuleUrl(page, 'settings');
+  await page.evaluate(async ({ overrides, settingsModuleUrl }) => {
     const mod: any = await import(settingsModuleUrl);
     mod.saveUserSettings(overrides);
-  }, overrides);
+  }, { overrides, settingsModuleUrl });
 }
 
 test.describe('notification settings UI (active hours, presets, weekend mute, productive filter)', () => {
@@ -292,9 +308,9 @@ test.describe('header bell icon reflects quiet hours and weekend mute live', () 
 
 test.describe('quiet hours and weekend mute actually gate the real schedule-alert toast, not just the helper function', () => {
   async function injectTodaySlotAndCheck(page: Page) {
-    return page.evaluate(async () => {
-      const stateModuleUrl: string = '/src/js/state.js?v=2.9.29';
-      const notificationsModuleUrl: string = '/src/js/notifications.js?v=2.9.29';
+    const stateModuleUrl = await appModuleUrl(page, 'state');
+    const notificationsModuleUrl = await appModuleUrl(page, 'notifications');
+    return page.evaluate(async ({ stateModuleUrl, notificationsModuleUrl }) => {
       const stateMod: any = await import(stateModuleUrl);
       const notifMod: any = await import(notificationsModuleUrl);
       const now = new Date();
@@ -310,7 +326,7 @@ test.describe('quiet hours and weekend mute actually gate the real schedule-aler
         noteSheets: [],
       };
       notifMod.checkScheduleAlerts();
-    });
+    }, { stateModuleUrl, notificationsModuleUrl });
   }
 
   test('a slot starting right now produces no toast while Weekend Silence is muting a Saturday', async ({ page }) => {

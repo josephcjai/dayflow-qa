@@ -74,8 +74,17 @@ services:
       - api-qa
     volumes:
       - ./docker/nginx.qa.conf:/etc/nginx/conf.d/default.conf:ro
-      # Static frontend only — read-only mounts straight from the pinned checkout.
+      # Static frontend only — read-only mounts straight from the pinned checkout. Production's
+      # nginx (docs/DEPLOYMENT_LIGHTSAIL.md) uses a generic `root /var/www/dayflow;` over the
+      # whole deployed tree, so every root-level static page (about.html, privacy.html,
+      # terms.html — added 2026-11-02 for commit 33fea05) is served there automatically. This
+      # compose file instead allow-lists specific paths, so each new root-level static page needs
+      # its own mount line here too, or it 404s through to the SPA's index.html fallback instead
+      # of its own content (caught live: `curl /terms.html` returned index.html's markup, 200 OK).
       - ${DEV_CHECKOUT_DIR:-./.dev-checkout/DayFlow}/index.html:/usr/share/nginx/html/index.html:ro
+      - ${DEV_CHECKOUT_DIR:-./.dev-checkout/DayFlow}/about.html:/usr/share/nginx/html/about.html:ro
+      - ${DEV_CHECKOUT_DIR:-./.dev-checkout/DayFlow}/privacy.html:/usr/share/nginx/html/privacy.html:ro
+      - ${DEV_CHECKOUT_DIR:-./.dev-checkout/DayFlow}/terms.html:/usr/share/nginx/html/terms.html:ro
       - ${DEV_CHECKOUT_DIR:-./.dev-checkout/DayFlow}/src:/usr/share/nginx/html/src:ro
     ports:
       - "${QA_WEB_PORT:-8280}:80"
