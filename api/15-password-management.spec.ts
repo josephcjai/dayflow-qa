@@ -15,10 +15,10 @@
  * `it.fails` marks a known-open defect: it asserts the CORRECT behaviour, passes while the bug
  * exists, and goes red when fixed → convert to a plain `it`. Numbers refer to reports/2026-09-21-*.md.
  * Fixed and plain `it`: 14, 15, 16, 21 (0563993); 17, 19, 23, 24 (165bd81); 18, 25, 26, 27, 28 (448ea06).
- * All findings from this feature are closed as of 448ea06 — open again as of 2026-11-02: Finding 49
- * (see its own `it.fails()` right after the Finding 26 test) — a narrower repeat of Finding 26's
- * timing-enumeration class of bug, introduced by the new admin-suspension feature (`6b6e0b8`), not
- * by anything in this file's own original feature.
+ * All findings from this feature are closed as of 448ea06. Finding 49 (a narrower repeat of
+ * Finding 26's timing-enumeration bug, introduced by the admin-suspension feature `6b6e0b8`, not
+ * by anything in this file's own original feature) opened 2026-11-02 and was fixed in `c4de0d9`
+ * — see its test right after the Finding 26 test.
  *
  * Finding 25's fix (login truncates a >72-byte password to its first 72 bytes before comparing,
  * matching bcrypt's own historical behaviour) reintroduces bcrypt's ordinary 72-byte equivalence for
@@ -522,22 +522,15 @@ describe('account-existence timing on login (Finding 26)', () => {
   });
 
   /**
-   * KNOWN DEFECT (Finding 49, Low) — introduced alongside the admin suspension feature (`6b6e0b8`).
-   * `/auth/login`'s `is_disabled` check (authRoutes.ts) returns 403 immediately, BEFORE the
-   * bcrypt-compare step Finding 26's fix made unconditional for every other case. A disabled
-   * account's login response is therefore ~10x faster than either an unknown email or an active
-   * account with a wrong password (confirmed live: ~6-19ms vs ~65-100ms), letting an attacker who
-   * tries logging in with a guessed email (any password) distinguish "this email belongs to a
-   * SUSPENDED DayFlow account" from every other case, via response timing alone — a narrower
-   * repeat of exactly the class of bug Finding 26 fixed. `forgot-password` does NOT have this
-   * problem: its `if (!user || user.is_disabled)` merges the disabled case into the same slow,
-   * generic path as a truly unknown email (see the dedicated test in
-   * api/19-account-management.spec.ts). Suggested fix: have `/login` do the same — run the
-   * dummy/real bcrypt compare for a disabled account too, and only return the 403 afterward.
-   * `it.fails()` asserts the correct (slow, indistinguishable) behaviour and will flip loudly once
-   * fixed.
+   * UPDATE 2026-11-03 (c4de0d9): fixed. `/auth/login`'s `is_disabled` check now runs AFTER the
+   * unconditional `bcrypt.compare` (real hash if the password matched, otherwise the normal
+   * wrong-password 401 path) — confirmed live: a disabled account with a wrong password now gets
+   * a generic 401 indistinguishable in timing or body from an unknown email or an active account's
+   * wrong password; only a CORRECT password on a disabled account ever reveals 403, and by then
+   * the real account owner already knows their own credential anyway. Converted from `it.fails()`
+   * to a normal test.
    */
-  it.fails('login latency for a disabled account does not reveal that it is suspended (Finding 49)', async () => {
+  it('login latency for a disabled account does not reveal that it is suspended (Finding 49)', async () => {
     const u = await registerTestUser();
     runAdminCli(['disable', u.email]);
     const time = async (email: string) => {

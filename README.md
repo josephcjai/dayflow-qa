@@ -33,6 +33,16 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-11-03-qa-retest-findings-48-49-50.md](reports/2026-11-03-qa-retest-findings-48-49-50.md) — retest of
+  the dev team's reply to the 2026-11-02 report. **All three findings fixed and verified live: Finding 48**
+  (suspension destroyed pending offline data) — `purgeAllUserData()` removed from the suspension branch,
+  confirmed a category created offline now survives a full disable/re-enable cycle; **Finding 49** (login
+  timing leaked suspension status) — the `is_disabled` check now runs after the unconditional bcrypt
+  compare, confirmed all 4 login scenarios cluster within the same ~65-140ms band, including against a
+  real `NODE_ENV=production` container; **Finding 50** (`schema.sql` drift) — `is_disabled` added, confirmed
+  via `schema:check`. Also verified, live, a "NOW" cell auto-centering fix engineering found and fixed on
+  its own initiative (not something QA had reported) — the grid no longer silently stays scrolled to the
+  top on login or page reload. 336/336 checks twice, 14/14 production-mode. **Recommend promotion.**
 - [2026-11-02-qa-account-admin-and-legal-pages.md](reports/2026-11-02-qa-account-admin-and-legal-pages.md)
   — the largest batch yet, 9 commits: self-service account deletion (GDPR/Google Play compliance), a new
   server-side admin CLI (`disable`/`enable`/`reset-password`/`delete-user`/`stats`/`users`/`user`), full-page

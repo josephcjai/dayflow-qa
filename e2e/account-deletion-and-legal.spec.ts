@@ -109,11 +109,13 @@ test.describe('legal pages (About / Terms / Privacy)', () => {
   });
 });
 
-test.describe('Finding 48 (High): suspending an account destroys locally-pending, not-yet-synced data', () => {
-  test('a category created offline is wiped from localStorage the moment the account is suspended, and never recovers even after re-enabling', async ({
-    page,
-  }) => {
-    test.fail();
+// UPDATE 2026-11-03 (c4de0d9): fixed. `purgeAllUserData()` was removed from the suspended branch
+// of app.js's `dayflow:session-expired` handler — suspension now clears only the token and
+// in-memory STATE (the same cleanup the ordinary 401 branch already did), leaving every
+// user-scoped localStorage key (including `dayflow_pending_categories_<userId>`) untouched.
+// Confirmed live; converted from `test.fail()` to a normal test.
+test.describe('Finding 48 (High, fixed): suspending an account preserves locally-pending, not-yet-synced data', () => {
+  test('a category created offline survives suspension and is still there after re-enabling', async ({ page }) => {
     const { email } = await registerAndLoginViaUI(page);
     await openSettings(page);
     await page.waitForTimeout(1000);
@@ -134,11 +136,9 @@ test.describe('Finding 48 (High): suspending an account destroys locally-pending
     await page.reload();
     await page.waitForTimeout(1500);
 
-    // Asserting the CORRECT (not-yet-implemented) behaviour: suspension is documented and
-    // described by the admin CLI itself as reversible ("enable: Reactivate a suspended user
-    // account") — it should not destroy data that was never synced to the server, the same way
-    // disabling notifications or going offline doesn't. Currently it does, via the SAME
-    // purgeAllUserData() the real, irreversible account-DELETION flow uses.
+    // Suspension is documented and described by the admin CLI itself as reversible ("enable:
+    // Reactivate a suspended user account") — it must not destroy data that was never synced to
+    // the server, the same way disabling notifications or going offline doesn't.
     const pendingAfter = await page.evaluate((uid) => localStorage.getItem(`dayflow_pending_categories_${uid}`), userId);
     expect(pendingAfter).toBe(pendingBefore);
 

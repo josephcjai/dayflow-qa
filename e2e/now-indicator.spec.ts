@@ -152,3 +152,78 @@ test.describe('live NOW indicator', () => {
     await expect(page.locator('td.current-active-slot')).toContainText('Click to log task for current 30-min slot');
   });
 });
+
+/**
+ * Added 2026-11-03 for commit c4de0d9's "NOW" auto-centering fix (not something QA had reported —
+ * engineering found and fixed it alongside Findings 48-50). Previously `renderWeekGridBody`'s
+ * `setTimeout` closed over the specific `currentActiveTd` node from that render pass; the very
+ * next renders triggered by `syncCategoriesWithApi()`/`syncWeekDataWithApi()` on login replaced
+ * `scheduleTableBody.innerHTML`, detaching that node before the timeout fired, so
+ * `offsetTop === 0` and the grid silently stayed scrolled to the top while `hasAutoScrolledToNow`
+ * was set true anyway — never retried. Fix: `scrollToCurrentSlot()` re-queries the live DOM for
+ * `.slot-cell.current-active-slot` at call time instead of using a captured reference, is wired
+ * into `syncWeekDataWithApi()`'s own completion callback (so it runs after the data that triggers
+ * the detaching re-render, not before it), and `resetGridAutoScroll()` is called on login/logout/
+ * session-expiry so a fresh session always gets a fresh auto-scroll. Also sets
+ * `history.scrollRestoration = 'manual'` so a plain page reload doesn't let the browser's own
+ * scroll memory fight the programmatic centering.
+ *
+ * Uses a later clock time (14:10, not the file's shared 09:10 `START`) so the active slot is deep
+ * enough into the day's list that "centered" is distinguishable from "still at the top" — at
+ * 09:10 the active slot is close enough to the top that both would look similar.
+ */
+test.describe('"NOW" cell auto-centering on login and reload (fix for commit c4de0d9)', () => {
+  const LATER = new Date(2026, 8, 29, 14, 10, 0); // Tue 29 Sep 2026, 14:10 local
+
+  async function scrollTop(page: Page) {
+    return page.evaluate(() => (document.querySelector('.timeline-table-container') as HTMLElement | null)?.scrollTop ?? -1);
+  }
+
+  // The scroll itself is `behavior: 'smooth'`, so a value sampled right after it first turns
+  // non-zero can catch it mid-animation rather than at its final resting position (confirmed
+  // live: two consecutive runs landed on different-but-both-plausible non-zero values, e.g. 1183
+  // vs 1219). Poll until two reads 150ms apart agree, meaning the animation has settled. Also
+  // covers this suite's 2-worker resource contention, which can legitimately push the debounced
+  // scroll (150ms) plus its requestAnimationFrame layout-retry past any single fixed delay.
+  async function waitForScrollSettled(page: Page, timeout = 10_000): Promise<number> {
+    const start = Date.now();
+    let last = await scrollTop(page);
+    while (Date.now() - start < timeout) {
+      await page.waitForTimeout(150);
+      const next = await scrollTop(page);
+      if (next > 0 && next === last) return next;
+      last = next;
+    }
+    throw new Error(`scrollTop never settled above 0 within ${timeout}ms (last value: ${last})`);
+  }
+
+  test('the active slot is scrolled into view (not left at the top) on login, and stays centered', async ({ page }) => {
+    await page.clock.install({ time: LATER });
+    await registerAndLoginViaUI(page);
+
+    const top = await waitForScrollSettled(page); // the old bug: this silently stayed 0
+    const activeCellOffsetTop = await page.evaluate(
+      () => (document.querySelector('.slot-cell.current-active-slot') as HTMLElement | null)?.offsetTop ?? -1,
+    );
+    expect(activeCellOffsetTop).toBeGreaterThan(0); // sanity: the active slot really is deep in the list
+    // "centered" within a reasonably wide tolerance of the container's own half-height, not pinned to top
+    expect(Math.abs(top - activeCellOffsetTop)).toBeLessThan(activeCellOffsetTop);
+  });
+
+  test('a page reload re-centers on the active slot instead of leaving the browser-restored scroll position', async ({
+    page,
+  }) => {
+    await page.clock.install({ time: LATER });
+    await registerAndLoginViaUI(page);
+    const topAfterLogin = await waitForScrollSettled(page);
+
+    // Simulate what a real reload's initial paint looked like under the old bug: scrolled to 0.
+    await page.evaluate(() => {
+      (document.querySelector('.timeline-table-container') as HTMLElement).scrollTop = 0;
+    });
+    await page.reload();
+
+    const topAfterReload = await waitForScrollSettled(page);
+    expect(topAfterReload).toBe(topAfterLogin); // re-centers on the exact same slot, deterministically
+  });
+});

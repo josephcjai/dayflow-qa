@@ -718,6 +718,33 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   page's own script tag at runtime instead, so it can't drift again. 334/334 checks twice (up from
   316), 14/14 production-mode. See the 2026-11-02 account-admin-and-legal-pages report.
 
+  UPDATE 2026-11-03 (`c4de0d9`), retest of the dev team's reply to the 2026-11-02 report. All three
+  findings fixed and confirmed live. **48** — `purgeAllUserData()` removed from the suspended
+  branch of `app.js`'s `dayflow:session-expired` handler; suspension now clears only the token and
+  in-memory `STATE` (the same cleanup the ordinary 401 branch already did), leaving every
+  user-scoped localStorage key untouched. Confirmed with the exact same disable → reload →
+  re-enable → re-login cycle that first demonstrated the bug: the offline-created category now
+  survives all the way through. **49** — `/login`'s `is_disabled` check moved to AFTER the
+  unconditional bcrypt compare; a wrong password on a disabled account now gets a generic 401
+  indistinguishable from any other wrong-password case (reveals nothing about suspension at all),
+  and only a correct password ever reaches the 403. Confirmed live: all 4 scenarios (disabled+wrong,
+  disabled+correct, unknown email, active+wrong) cluster within the same ~65-140ms band, including
+  re-verified against a real `NODE_ENV=production` container. **50** — `is_disabled` added to
+  `schema.sql`'s `users` table; `schema:check` now passes. Also verified live, though not something
+  QA had reported: a "NOW" cell auto-centering fix (the grid previously silently stayed scrolled to
+  the top on login/reload because the centering timer's captured DOM node got detached by the very
+  next sync-triggered re-render) — `scrollToCurrentSlot()` now re-queries the live DOM instead of
+  using a stale reference, and `history.scrollRestoration = 'manual'` stops the browser's own
+  scroll memory from fighting it on reload. Converted both known-defect markers (the `it.fails()`
+  for Finding 49 in `api/15-password-management.spec.ts`, the `test.fail()` for Finding 48 in
+  `e2e/account-deletion-and-legal.spec.ts`) to normal tests, and added 2 new tests for the
+  NOW-centering fix in `e2e/now-indicator.spec.ts` (settled via a poll-until-stable helper, not a
+  flat wait — the scroll itself is `behavior: 'smooth'`, so a value sampled too early can catch it
+  mid-animation; confirmed live, two consecutive runs landed on different-but-both-plausible
+  non-zero values before this fix). `npm audit`'s 2 vulnerabilities (`body-parser`, `qs`) are
+  unchanged — this commit didn't touch dependencies, as expected for a fix-only pass. 336/336
+  checks twice, 14/14 production-mode. See the 2026-11-03 retest report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage
