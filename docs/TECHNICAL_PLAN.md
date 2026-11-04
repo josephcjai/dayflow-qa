@@ -745,6 +745,38 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   unchanged — this commit didn't touch dependencies, as expected for a fix-only pass. 336/336
   checks twice, 14/14 production-mode. See the 2026-11-03 retest report.
 
+  UPDATE 2026-11-04 (`a5d5aff`, tag `v2.10.0`), final pre-promotion round. Findings 48/49/50
+  re-confirmed fixed on the tagged release commit. **New: Finding 51 (Low)** — the "NOW"-centering
+  fix from the round above has its own defect, found by this round's more skeptical retest after
+  the original pair of tests turned out to be intermittent (~2/3 of isolated reload-test runs
+  failed) rather than the deterministic pass they first appeared to be. Root cause: `grep -n
+  "scrollToCurrentSlot(" src/js/app.js src/js/grid.js` shows every call site passes only the
+  `smooth` argument — `scrollToCurrentSlot(true)` — never `force: true`, so `force` (which exists
+  specifically to let a caller override a stale prior scroll) is permanently `false` everywhere,
+  and the explicit "re-center once the real data syncs in" calls in `onAuthSuccess` silently no-op
+  once any earlier render has already set `hasAutoScrolledToNow`. Confirmed deterministically (not
+  by chasing the race): calling the app's own exact signature on a deliberately-scrolled-away grid
+  leaves it untouched every time; calling it with `force: true` — which nothing in the app does —
+  fixes it immediately, every time. Replaced the two racy tests (which this project's conventions
+  don't tolerate leaving in as "usually passes") with one `test.fail()` proving the dead-code call
+  and one normal test proving the underlying mechanism is otherwise sound.
+
+  Also notable this round, both flagged directly rather than quietly worked around: (1) the local
+  `dayflow-api-prod`/`dayflow-web-prod` containers already reported `v2.10.0` with `dayflow-api-prod`
+  restarted only ~9 minutes before testing began — surfaced to the user immediately, since it means
+  this round is also a post-deployment check, not purely pre-promotion staging, which the user
+  should know given they'd described promotion as still pending; (2) the new
+  `docs/DEPLOYMENT_v2.10.0_PRODUCTION.md` runbook's Smoke Tests 1 and 4 document an API-root and
+  admin-CLI-`stats` output shape that doesn't match what the server actually returns — confirmed
+  live side-by-side — a documentation-only drift, not a functional defect, but exactly the kind of
+  mismatch that causes confusion mid-deployment. Migration ordering, the rollback plan, and the
+  `v2.10.0` git tag itself (`git rev-parse "v2.10.0^{commit}"`) were all independently verified
+  correct. `npm audit`'s 2 vulnerabilities (`body-parser`, `qs`) remain unaddressed across 3
+  consecutive rounds now. One abnormally slow run of the full suite (individual batches 2-4x their
+  usual duration, non-deterministic) was traced to general system load on the test machine during
+  this session, not a code regression — confirmed by a second, fully clean run at normal speed
+  immediately after. 336/336 checks twice, 14/14 production-mode. See the 2026-11-04 report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage

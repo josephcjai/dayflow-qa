@@ -33,6 +33,22 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-11-04-qa-v2.10.0-production-readiness.md](reports/2026-11-04-qa-v2.10.0-production-readiness.md) —
+  final pre-promotion round on the tagged `v2.10.0` release commit. Findings 48, 49, 50 re-confirmed fixed.
+  **One new finding: Finding 51 (Low)** — the "NOW" cell centering fix from the 2026-11-03 round has its own
+  bug: every call site passes `scrollToCurrentSlot(true)` (only the `smooth` argument), never `force: true`,
+  so the "re-center after the real data syncs in" calls are permanently dead code once an earlier render has
+  already set the auto-scrolled flag — confirmed deterministically (calling the app's own signature leaves a
+  stale scroll untouched; passing `force: true`, which nothing in the app does, fixes it immediately).
+  **Also discovered live, read-only: the local `dayflow-api-prod`/`dayflow-web-prod` containers already
+  report `v2.10.0`**, with `dayflow-api-prod` restarted only ~9 minutes before this round started — flagged
+  directly to the user rather than assumed, since it means this round doubles as a post-deployment check,
+  not pre-promotion staging. Also reviewed the new `docs/DEPLOYMENT_v2.10.0_PRODUCTION.md` runbook in full:
+  migration ordering, rollback plan, and the `v2.10.0` git tag all check out, but its Smoke Tests 1 and 4
+  document an API-root-response shape and admin-CLI-`stats`-output format that don't match what the server
+  actually returns (cosmetic doc drift, not a functional issue — flagged so deployment engineers aren't
+  confused mid-rollout). `npm audit`'s 2 vulnerabilities (`body-parser`, `qs`) still unaddressed across 3
+  consecutive rounds. 336/336 checks twice, 14/14 production-mode.
 - [2026-11-03-qa-retest-findings-48-49-50.md](reports/2026-11-03-qa-retest-findings-48-49-50.md) — retest of
   the dev team's reply to the 2026-11-02 report. **All three findings fixed and verified live: Finding 48**
   (suspension destroyed pending offline data) — `purgeAllUserData()` removed from the suspension branch,
