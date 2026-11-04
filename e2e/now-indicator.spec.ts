@@ -155,30 +155,23 @@ test.describe('live NOW indicator', () => {
 
 /**
  * Added 2026-11-03 for commit c4de0d9's "NOW" auto-centering fix (not something QA had reported —
- * engineering found and fixed it alongside Findings 48-50), then REVISED 2026-11-04 after the fix
- * turned out to have its own defect (Finding 51, Low).
+ * engineering found and fixed it alongside Findings 48-50), REVISED 2026-11-04 after the fix
+ * turned out to have its own defect (Finding 51, Low: every call site passed
+ * `scrollToCurrentSlot(true)`, never `force: true`, so the guard `if (hasAutoScrolledToNow &&
+ * !force) return;` made the "re-center after sync" calls permanent dead code — confirmed
+ * deterministically, not by chasing the resulting intermittent race), and REVISED AGAIN 2026-11-04
+ * once commit b10155f fixed it (`app.js`'s two explicit call sites now pass
+ * `scrollToCurrentSlot(true, true)`).
  *
- * The original pair of tests here (login-centers, reload-re-centers) asserted the feature using
- * `page.clock` + real sync timing, and both were confirmed passing at the time. On this round's
- * retest they turned out to be INTERMITTENT — ~2/3 of isolated `--workers=1 --retries=0` runs of
- * the reload test failed, and even the plain login test failed 1/4 times — the exact kind of
- * flaky test this project's conventions don't tolerate, so they were removed in favour of the one
- * deterministic test below, which pins down the actual defect directly rather than its racy
- * symptom.
- *
- * Root cause (Finding 51): `scrollToCurrentSlot(smooth, force)` in `src/js/grid.js` guards with
- * `if (hasAutoScrolledToNow && !force) return;` — `force` exists specifically so a caller can
- * override a stale prior scroll. But EVERY call site in the entire app (`grep -n
- * "scrollToCurrentSlot(" src/js/app.js src/js/grid.js`) calls it as `scrollToCurrentSlot(true)` —
- * passing `true` for `smooth`, never for `force`. `force` is permanently `false` everywhere, so
- * once `hasAutoScrolledToNow` is set by whichever render happens to run first (which varies by
- * real network/render timing — hence the intermittency), every later call meant to "re-center
- * after the real data syncs in" (the explicit calls in `onAuthSuccess`'s sync callbacks) silently
- * no-ops. Confirmed deterministically below: calling the exact signature every real call site
- * uses leaves the scroll untouched; calling it with `force: true` (which nothing in the app ever
- * does) centers it correctly on the same page, same cell, same everything else.
+ * The original pair of tests (login-centers, reload-re-centers), which exercise the real app flow
+ * end-to-end rather than calling `scrollToCurrentSlot` directly, are restored here now that the
+ * fix is in — confirmed stable across 5 isolated `--workers=1 --retries=0` runs (previously ~2/3
+ * failed before the fix). The deterministic unit-level proof from the Finding-51 investigation is
+ * kept alongside them as a second, independent line of evidence: it fails fast and points straight
+ * at the exact broken call signature if this ever regresses, rather than only showing a vague
+ * "scroll didn't happen" symptom.
  */
-test.describe('"NOW" cell auto-centering (Finding 51, Low — the re-center-after-sync call is dead code)', () => {
+test.describe('"NOW" cell auto-centering (Finding 51, fixed in b10155f)', () => {
   const LATER = new Date(2026, 8, 29, 14, 10, 0); // Tue 29 Sep 2026, 14:10 local — active slot deep in the list
 
   async function gridModuleUrl(page: Page): Promise<string> {
@@ -193,34 +186,25 @@ test.describe('"NOW" cell auto-centering (Finding 51, Low — the re-center-afte
     return page.evaluate(() => (document.querySelector('.timeline-table-container') as HTMLElement | null)?.scrollTop ?? -1);
   }
 
-  test.fail(
-    'the real app never actually calls scrollToCurrentSlot with force:true, so a stale scroll position is never corrected',
-    async ({ page }) => {
-      await page.clock.install({ time: LATER });
-      await registerAndLoginViaUI(page);
-      await page.waitForTimeout(1200);
+  test('a real login centers the active slot, and a real page reload re-centers it to the exact same position', async ({
+    page,
+  }) => {
+    await page.clock.install({ time: LATER });
+    await registerAndLoginViaUI(page);
+    await page.waitForTimeout(2000);
+    const afterLogin = await scrollTop(page);
+    expect(afterLogin).toBeGreaterThan(0); // the Finding 51 bug: this intermittently stayed 0
 
-      const gridUrl = await gridModuleUrl(page);
-      await page.evaluate(() => {
-        (document.querySelector('.timeline-table-container') as HTMLElement).scrollTop = 0;
-      });
+    await page.evaluate(() => {
+      (document.querySelector('.timeline-table-container') as HTMLElement).scrollTop = 0;
+    });
+    await page.reload();
+    await page.waitForTimeout(2000);
+    const afterReload = await scrollTop(page);
+    expect(afterReload).toBe(afterLogin); // re-centers deterministically, same slot, same position
+  });
 
-      // The EXACT call signature every real call site in the app uses — `grep -n
-      // "scrollToCurrentSlot(" src/js/app.js src/js/grid.js` shows every one passes only the
-      // first (`smooth`) argument.
-      await page.evaluate(async (url) => {
-        const mod: any = await import(url);
-        mod.scrollToCurrentSlot(true);
-      }, gridUrl);
-      await page.waitForTimeout(600);
-
-      // Asserting the CORRECT (not-yet-working) behaviour: the app's own "re-center after sync"
-      // call sites should actually be able to correct a stale scroll position.
-      expect(await scrollTop(page)).toBeGreaterThan(0);
-    },
-  );
-
-  test('the underlying mechanism does work when a caller actually passes force:true — nothing in the app does', async ({
+  test('scrollToCurrentSlot(true, true) — the exact call signature app.js now uses — corrects a stale scroll position', async ({
     page,
   }) => {
     await page.clock.install({ time: LATER });
@@ -234,12 +218,38 @@ test.describe('"NOW" cell auto-centering (Finding 51, Low — the re-center-afte
 
     await page.evaluate(async (url) => {
       const mod: any = await import(url);
-      mod.scrollToCurrentSlot(true, true); // force: true — proves the escape hatch itself is sound
+      mod.scrollToCurrentSlot(true, true); // force: true — what app.js's two call sites now pass
     }, gridUrl);
 
     // A flat wait can undershoot under this suite's documented 2-worker resource contention
     // (see e2e/playwright.config.ts's own comment on this) — the scroll itself is
     // `behavior: 'smooth'`, so poll rather than assume one fixed delay is always enough.
     await expect.poll(() => scrollTop(page), { timeout: 10_000 }).toBeGreaterThan(0);
+  });
+
+  test('REGRESSION GUARD: scrollToCurrentSlot(true) alone (the pre-fix call signature) is still a no-op on a stale position', async ({
+    page,
+  }) => {
+    // Not testing a live defect — this pins down that the OLD, broken call signature still
+    // behaves the old way, so if a future edit ever reverts app.js's call sites back to
+    // `scrollToCurrentSlot(true)` without `force`, the test above (which exercises the real
+    // app.js code paths, not this raw function call) will start failing and this one will explain
+    // exactly why.
+    await page.clock.install({ time: LATER });
+    await registerAndLoginViaUI(page);
+    await page.waitForTimeout(1200);
+
+    const gridUrl = await gridModuleUrl(page);
+    await page.evaluate(() => {
+      (document.querySelector('.timeline-table-container') as HTMLElement).scrollTop = 0;
+    });
+
+    await page.evaluate(async (url) => {
+      const mod: any = await import(url);
+      mod.scrollToCurrentSlot(true); // force defaults to false — the pre-fix signature
+    }, gridUrl);
+    await page.waitForTimeout(600);
+
+    expect(await scrollTop(page)).toBe(0);
   });
 });

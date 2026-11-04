@@ -777,6 +777,26 @@ Only what genuinely needs a rendered DOM, per the onboarding's scoping call:
   this session, not a code regression — confirmed by a second, fully clean run at normal speed
   immediately after. 336/336 checks twice, 14/14 production-mode. See the 2026-11-04 report.
 
+  UPDATE 2026-11-04 (`b10155f`), same-day retest of the dev team's reply. **Finding 51 fixed**:
+  `app.js`'s two call sites now pass `scrollToCurrentSlot(true, true)`, and `scrollToCurrentSlot()`
+  itself additionally clears any pending `autoScrollTimeout` before proceeding. Re-wrote the test
+  suite from the ground up rather than just flipping the known-defect marker: the deterministic
+  unit-level proof (calling the exact app signature vs. calling it with `force: true`) is kept as a
+  fast, precise regression guard, a NEW regression-guard test pins down that the OLD, pre-fix call
+  signature still behaves the old way (so a future accidental revert of the call sites would be
+  caught immediately and explained, not just surfaced as a vague symptom), and the original
+  end-to-end login+reload test is restored now that it's genuinely reliable — confirmed across 9
+  isolated `--workers=1 --retries=0` runs (0 failures, versus ~2/3 failing before this fix) plus 2
+  full-suite runs at default parallelism. **`npm audit` now reports 0 vulnerabilities** —
+  `body-parser` 1.20.9, `qs` 6.16.2, both outside their advisories' vulnerable ranges — confirmed
+  against the normal stack AND a real `NODE_ENV=production` container. **Runbook Smoke Tests 1, 2,
+  and 4 now closely match live output** (Smoke Test 1 adds the real `endpoints` map in place of the
+  old placeholder `docs` field; Smoke Test 2 correctly drops a `uptime` field the real response
+  never had; Smoke Test 4 now shows the real boxed-table CLI format) — re-verified live,
+  side-by-side with actual `curl`/CLI output. No open findings remain. 337/337 checks twice (up
+  from 336 — one new regression-guard test), 14/14 production-mode. **Recommend promotion.** See
+  the 2026-11-04 sign-off report.
+
 Not yet covered, lower priority than the above (noted so it's a decision, not an oversight):
 Markdown edit/split/preview modes and the formatting toolbar (`src/js/markdown.js`, "Phase 4"),
 and the `dateFormat` display setting — both are purely client-side rendering/localStorage

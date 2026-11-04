@@ -33,6 +33,13 @@ or renaming a test).
 Dated findings reports for the dev team live in [reports/](reports/) — repro steps, evidence, and
 suggestions for whatever the suite turned up on a given run.
 
+- [2026-11-04-qa-v2.10.0-sign-off.md](reports/2026-11-04-qa-v2.10.0-sign-off.md) — final retest of the dev
+  team's reply to the production-readiness report, same day. **Finding 51 fixed and verified**: `app.js`'s
+  two call sites now pass `scrollToCurrentSlot(true, true)`, confirmed stable across 9 isolated runs where
+  the pre-fix version failed ~2/3 of the time. **`npm audit` now reports 0 vulnerabilities** (`body-parser`
+  1.20.9, `qs` 6.16.2), confirmed against both the normal stack and a real `NODE_ENV=production` container.
+  Runbook Smoke Tests 1, 2, and 4 now closely match live output. **Recommend promotion** — no open findings
+  remain. 337/337 checks twice, 14/14 production-mode.
 - [2026-11-04-qa-v2.10.0-production-readiness.md](reports/2026-11-04-qa-v2.10.0-production-readiness.md) —
   final pre-promotion round on the tagged `v2.10.0` release commit. Findings 48, 49, 50 re-confirmed fixed.
   **One new finding: Finding 51 (Low)** — the "NOW" cell centering fix from the 2026-11-03 round has its own
