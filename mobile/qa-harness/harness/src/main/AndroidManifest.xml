@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!--
-        Deliberately minimal: this module has no UI of its own and no launcher Activity.
-        Its only job is to host androidTest code that drives the already-installed
-        DayFlow app (com.dayflow.app) from the outside, via UiAutomator.
+        Deliberately minimal: this module has no UI of its own beyond WidgetHostActivity
+        (needed only to give the AppWidgetHostView a window to attach to — see that class's own
+        comment) and no launcher Activity. Its job is to host androidTest code that drives the
+        already-installed DayFlow app (com.dayflow.app) from the outside, via UiAutomator.
     -->
 
     <!--
@@ -17,4 +18,10 @@
     <queries>
         <package android:name="com.dayflow.app" />
     </queries>
+
+    <application>
+        <activity
+            android:name=".WidgetHostActivity"
+            android:exported="false" />
+    </application>
 </manifest>

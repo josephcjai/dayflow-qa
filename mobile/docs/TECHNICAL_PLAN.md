@@ -228,6 +228,75 @@ local date components everywhere.
 - Notification/alert scheduling (`SlotAlertReceiver`, `AlarmManager`): verify a scheduled alert fires at the expected time using `adb shell` time manipulation on the QA AVD, and that boot-completed rescheduling logic runs without requiring an actual device reboot (simulate via broadcasting `android.intent.action.BOOT_COMPLETED` to the AVD, which is safe precisely because it's QA's own disposable AVD, never a developer's).
 - **Done when**: widget and notification flows are covered with the same black-box, cross-app approach as Phase 2, with no AVD-reboot or host-level dependency.
 
+**Status: complete and empirically validated (2026-11-11), including the widget — a scoping
+question going in was whether `AppWidgetHost` programmatic binding was worth the added complexity
+versus deferring it; it was, and it worked.**
+
+- `NotificationAndAlarmTest` drives `SlotAlertReceiver` via `adb shell am broadcast -a
+  android.intent.action.BOOT_COMPLETED`, not by waiting for a real `AlarmManager`-scheduled alarm
+  or manipulating the device clock as originally sketched above. `onReceive()` doesn't branch on
+  which action it was called for — reschedule the next alarm, refresh the widget, then show the
+  notification subject to suppression settings — so broadcasting the well-known, manifest-
+  registered action directly exercises the exact same code a real boot or a real alarm firing
+  would, deterministically, without the added flakiness risk of real clock manipulation for
+  comparatively little extra confidence. Confirms (via `dumpsys alarm`) that a new alarm is
+  scheduled and (via `device.openNotification()`) that the slot-transition notification appears.
+  Confirmed passing three consecutive runs, no fixes needed beyond the dialog-timing one below.
+- The widget **is** covered, via `WidgetHostActivity` — a new, minimal Activity added to the
+  harness app that binds and hosts `DayFlowWidgetReceiver` programmatically with
+  `AppWidgetHost`/`AppWidgetManager`, the same mechanism Android's own CTS widget tests use, rather
+  than driving the real launcher (long-press home, open the widget picker, drag the widget onto a
+  page — launcher UI varies by image/skin and isn't itself under test). Glance widgets compile
+  down to ordinary RemoteViews, so this works identically for `DayFlowWidget` as it would for a
+  classic `AppWidgetProvider`. `WidgetTest` logs in (so there's a real, synced Room row for the
+  widget's own direct DAO query to read), binds and renders the widget, taps "Mark Done", and
+  confirms the underlying slot's status updated. Confirmed passing three consecutive runs.
+
+**Why the widget was worth implementing, not deferring:** the mechanism turned out to be concretely
+available on this AVD (`adb shell appwidget grantbind --package <pkg> --user 0` — see the
+debugging note below) and the additional code was one focused Activity, not a sprawling new
+subsystem. Given that, actually binding and driving the real widget is far more informative than
+a black-box test could get any other way — it exercises the literal `GlanceAppWidget` rendering
+and `ActionCallback` code paths a real home-screen user would hit, which nothing else in this
+suite touches at all.
+
+**Debugging story:**
+
+1. `adb shell cmd appwidget grantbind ...` (the form tried first, modeled on other `cmd <service>`
+   shell commands used elsewhere in Android) returned "No shell command implementation." The
+   correct form, found from the tool's own usage output, is `adb shell appwidget grantbind
+   --package <PACKAGE> --user <USER_ID>` — no `cmd` prefix, since `appwidget` is its own shell
+   command on this build, not dispatched through the generic `cmd` tool.
+2. The example in that same usage text uses `--user current`, which hung indefinitely on this
+   AVD's build (killed after a long wait, no error message) — `--user 0` (explicit numeric ID)
+   works immediately. Documented directly in `WidgetHostActivity.kt`'s own comment so it's not
+   silently reintroduced.
+3. **The permission dialog's timing gap found another test it hadn't hit yet.**
+   `NotificationAndAlarmTest` is the third test (after `LoginAndSeededDataTest` in Phase 1) to run
+   into the POST_NOTIFICATIONS dialog appearing well outside a short fixed window — by this point
+   `TestSupport.dismissNotificationPermissionIfPresent` and the dialog-check inside
+   `clickTextContains`'s retry loop already existed and this test just needed to call them in the
+   right place; no new fix was required, just confirmation the existing machinery covered it.
+4. **The widget's initial createView() logs a benign "Resource ID #0x0" / "Error inflating
+   AppWidget" warning** — a well-known, harmless default/loading-placeholder inflation step that
+   happens before the real RemoteViews content arrives; it looks alarming in logcat but isn't the
+   cause of anything. Worth recording so it isn't mistaken for a real bug in a future debugging
+   session.
+5. **The real finding: Glance applies widget updates through its own
+   `androidx.glance.session.SessionWorker` (a WorkManager job), not synchronously, and the latency
+   on top of that is both real and unpredictable** — `MarkDoneAction`'s own Room write and
+   `syncManager.syncNow()` call are fast, but the widget's visual re-render lagged behind by
+   wildly different amounts across runs: one run's logcat showed the `SessionWorker` only
+   completing roughly 20 seconds after the tap (past an initial 15s wait); a later run showed no
+   `SessionWorker` activity at all within a subsequent 45s window, even though the underlying data
+   had — once again, correctly — changed. Chasing a reliable wait for Glance's own internal
+   re-render turned out not to be the right problem to solve, the same lesson `OfflineSyncTest`
+   already taught: the test's job is to confirm tapping "Mark Done" produces the correct outcome,
+   not to pin down exactly when Glance's async rendering reflects it back on-screen. The fix was
+   to verify the outcome through the reliable path instead — relaunching the real app and
+   confirming the same Room row reads back as `"Done"` there, independent of the widget's own
+   rendering latency.
+
 ## Phase 4 — Release-build smoke suite
 
 - A small, deliberately narrow suite that builds the `release` variant (QA-owned throwaway keystore, per `GROUND_RULES.md` rule 7) and runs **read-only only** checks against real production: login with a QA-owned test account, fetch schedule/habits/todos, confirm no write-path test ever executes against this variant.

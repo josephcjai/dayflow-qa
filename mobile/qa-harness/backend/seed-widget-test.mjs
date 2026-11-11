@@ -1,0 +1,87 @@
+#!/usr/bin/env node
+/**
+ * Seeds a slot at exactly "now"'s own slot boundary (not an offset) — the Glance widget's
+ * DayFlowWidget.provideGlance reads DateTimeUtils.getCurrentSlotKey(now), which truncates down
+ * to the current 30-minute block, not the nearest one, so this has to match that truncation
+ * exactly for the widget to show the seeded task instead of "Available 30-min block". Same
+ * local-date-component approach as the other seed scripts (see seed-golden-time-lock.mjs for why
+ * Date.toISOString() would be wrong here).
+ */
+import { randomUUID } from 'node:crypto';
+import { writeFileSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const baseUrl = process.env.MOBILE_QA_API_BASE_URL || 'http://localhost:5101/api';
+
+function localDateStr(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function mondayOfWeek(d) {
+  const day = d.getDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const monday = new Date(d);
+  monday.setDate(d.getDate() + diffToMonday);
+  return localDateStr(monday);
+}
+
+async function main() {
+  const email = `mobile-qa-${randomUUID()}@dayflow-qa.test`;
+  const password = 'CorrectHorseBattery9';
+  const displayName = 'Mobile QA Widget Test User';
+
+  const registerRes = await fetch(`${baseUrl}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, displayName }),
+  });
+  const registerBody = await registerRes.json();
+  if (registerRes.status !== 200 || !registerBody?.token) {
+    throw new Error(`register failed: ${registerRes.status} ${JSON.stringify(registerBody)}`);
+  }
+  const token = registerBody.token;
+
+  const now = new Date();
+  const currentSlotStart = new Date(now);
+  currentSlotStart.setMinutes(now.getMinutes() < 30 ? 0 : 30, 0, 0);
+  const h = String(currentSlotStart.getHours()).padStart(2, '0');
+  const m = currentSlotStart.getMinutes() === 0 ? '00' : '30';
+  const slotKey = `${localDateStr(currentSlotStart)}_${h}:${m}`;
+  const plannedTask = 'QA-WIDGET-TASK';
+
+  const slotRes = await fetch(`${baseUrl}/schedule/slot`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      weekStart: mondayOfWeek(currentSlotStart),
+      slotKey,
+      plannedTask,
+      actualTask: plannedTask,
+      category: 'Work',
+      status: 'Pending',
+      planned: 30,
+      actual: 0,
+      notes: 'Seeded by seed-widget-test.mjs',
+    }),
+  });
+  if (slotRes.status !== 200) {
+    throw new Error(`schedule/slot seed failed: ${slotRes.status} ${JSON.stringify(await slotRes.json())}`);
+  }
+
+  const harnessDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const artifactsDir = path.join(harnessDir, 'artifacts');
+  mkdirSync(artifactsDir, { recursive: true });
+  const out = { email, password, displayName, slotKey, plannedTask };
+  writeFileSync(path.join(artifactsDir, 'widget-test-user.json'), JSON.stringify(out, null, 2));
+
+  console.log(`Seeded QA user ${email} with current-slot task ${slotKey} ("${plannedTask}").`);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
