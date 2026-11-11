@@ -58,6 +58,28 @@ object TestSupport {
     }
 
     /**
+     * Waits briefly for, and dismisses, the POST_NOTIFICATIONS system permission dialog if it
+     * appears. Unlike [pollUntilVisible]'s inline dialog handling (which only gets a chance to
+     * act while it's still polling for *some other* target text), this is for callers whose
+     * "did we land on the main shell" signal is always-present text like a bottom nav label —
+     * `By.textContains("Schedule")` matches regardless of whether a dialog is overlaying it, so
+     * a caller relying on that alone would move on to tap further UI while the dialog still
+     * blocks input. Call this once, right after confirming the main shell loaded, before any
+     * navigation.
+     */
+    fun dismissNotificationPermissionIfPresent(device: UiDevice, timeoutMs: Long = 25_000) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val allow = device.findObject(By.text("Allow"))
+            if (allow != null) {
+                allow.click()
+                return
+            }
+            Thread.sleep(300)
+        }
+    }
+
+    /**
      * Polls for [targetText] to appear, for up to [timeoutMs], dismissing the
      * POST_NOTIFICATIONS system permission dialog (a different package,
      * com.google.android.permissioncontroller, not com.dayflow.app) if it appears in the
@@ -107,6 +129,11 @@ object TestSupport {
         // than give up on the first miss.
         val scrollableDeadline = System.currentTimeMillis() + 15_000
         while (mainScrollable() == null && System.currentTimeMillis() < scrollableDeadline) {
+            // The permission dialog's appearance isn't reliably within the no-scroll phase's own
+            // window above (observed appearing well past it) — if it's still here blocking
+            // everything once the scroll phase starts, nothing finds a scrollable node at all
+            // until it's dismissed.
+            device.findObject(By.text("Allow"))?.click()
             Thread.sleep(300)
         }
         val found = mainScrollable()
@@ -123,6 +150,7 @@ object TestSupport {
         fun scanDirection(direction: Direction): Boolean {
             if (device.hasObject(By.textContains(targetText))) return true
             repeat(25) { step ->
+                device.findObject(By.text("Allow"))?.click()
                 mainScrollable()?.scroll(direction, 0.8f)
                 if (device.hasObject(By.textContains(targetText))) {
                     Log.d(TAG, "pollUntilVisible: found '$targetText' scanning $direction after ${step + 1} step(s)")
@@ -149,10 +177,15 @@ object TestSupport {
      * one-shot `?: throw` with no retry at all, silently defeating maxAttempts for exactly the
      * failure mode this was meant to guard against. Catching broadly and retrying both is the fix.
      */
-    fun clickTextContains(device: UiDevice, text: String, maxAttempts: Int = 10) {
+    fun clickTextContains(device: UiDevice, text: String, maxAttempts: Int = 30) {
         var lastError: Throwable? = null
         repeat(maxAttempts) { attempt ->
             try {
+                // The POST_NOTIFICATIONS dialog's appearance is loosely timed enough (tens of
+                // seconds, observed) that a single dedicated dismiss window before navigating
+                // isn't always enough — checking on every retry here means it gets caught
+                // whenever it actually shows up, not just in one fixed window beforehand.
+                device.findObject(By.text("Allow"))?.click()
                 device.waitForIdle(2_000)
                 val node = device.wait(Until.findObject(By.textContains(text)), 5_000)
                     ?: throw IllegalStateException("No node containing \"$text\" found")

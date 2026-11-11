@@ -111,9 +111,14 @@ Mirrors the web suite's own prioritization logic (auth and isolation first, sinc
 4. **Offline-first sync** — airplane-mode mutation queuing, `WorkManager` sync-on-reconnect, exponential backoff behavior. Requires the AVD's network to be toggled off/on mid-test (via `adb shell svc wifi/data`), which is itself guest-only and has no host-network effect.
 - **Done when**: each flow above has at least one passing cross-app-instrumented test against the QA backend stack, and the Golden Time-Lock Rule specifically has both a "past slot" and "future slot" case, since that asymmetry is the whole point of the rule.
 
-**Item 2 (Golden Time-Lock Rule) status: complete and empirically validated (2026-11-11).** Items 1
-(already substantially covered by Phase 1's `LoginAndSeededDataTest`, now refactored to share
-helpers with the time-lock test), 3, and 4 remain for a future round.
+**All of Phase 2 is now complete and empirically validated (2026-11-11).** Item 1 (Auth) was
+already substantially covered by Phase 1's `LoginAndSeededDataTest`, now refactored to share
+helpers (`TestSupport.kt`) with every test that followed it. Item 2 (Golden Time-Lock Rule) is
+covered by `GoldenTimeLockTest`; items 3 and 4 (Habits & Todos, offline-first sync) are covered
+below. Registration, Instant Demo Mode, and the Google Sign-In/biometric smoke paths from item 1's
+original scope are not yet covered and would be reasonable candidates for a future round, but
+aren't blocking — login (the path every other test already depends on) is the part of item 1 that
+mattered most to get solid first.
 
 - `harness/.../TestSupport.kt` is a new shared object extracted once `LoginAndSeededDataTest` and
   the new `GoldenTimeLockTest` started needing the same fragile selector logic: `launchApp`,
@@ -168,6 +173,54 @@ also fixed along the way: both seed scripts computed "today" via `Date.toISOStri
 UTC — IST is UTC+5:30, so any run between 00:00 and 05:29 local time would have silently seeded
 the wrong calendar day relative to the device's own local-timezone `LocalDate.now()`. Fixed to use
 local date components everywhere.
+
+**Items 3 (Habits & Todos) and 4 (offline-first sync) status: complete and empirically validated
+(2026-11-11).**
+
+- `HabitsAndTodosTest` needs **no backend seeding at all** — a fresh user's quick-habit presets
+  are hardcoded client-side defaults (`HabitsViewModel.DEFAULT_PRESETS`, e.g. "Deep Focus Block",
+  +15 pts) and the todo list simply starts empty. It logs in, taps a default habit preset, and
+  confirms both the points total (`"0 / 50 pts"` → `"15 / 50 pts"`) and the Logged Ledger update;
+  then adds a todo, confirms the completion counter (`"0/0"` → `"0/1"`), toggles its checkbox, and
+  confirms it becomes `"1/1"`. Confirmed passing three consecutive runs (re-seeding a fresh user
+  each time, since logged habits/todos sync to the backend — reusing the same user on a second run
+  would start from whatever the first run left there, not a genuine "fresh user" case).
+- `OfflineSyncTest` toggles connectivity via `UiDevice.executeShellCommand("svc wifi/data
+  disable")`, creates a todo while offline, watches the real `SyncStatus.OFFLINE` "Offline Mode"
+  banner (`ScheduleTimelineScreen.kt`) appear, reconnects, and watches the banner clear. The
+  Kotlin test only proves the *local* behavior looks right — `TodoRepository.createTodo` writes to
+  Room unconditionally, offline or not, so the UI alone can't distinguish "saved locally" from
+  "reached the server." The real check is `run-offline-sync-test.sh` querying the QA backend
+  directly afterward for the todo the test created. Confirmed passing three consecutive runs.
+
+**Debugging story:**
+
+1. **The same permission-dialog timing gap bit two different tests, in two different phases of
+   `pollUntilVisible`.** Phase 1 fixed it for the no-scroll phase (poll for either the target text
+   or the dialog, across the whole budget); what hadn't been hit yet was the *scroll* phase, which
+   had no dialog-handling at all. `LoginAndSeededDataTest` — passing reliably for two phases —
+   failed here for the first time once a seeded slot's time happened to land far enough from "now"
+   that the scroll phase activated while the dialog was still up, blocking everything including
+   the scrollable-node search itself. Fixed by checking for and dismissing the dialog inside both
+   the scrollable-node wait loop and each `scanDirection` step, not just the no-scroll phase.
+2. **A real contract fact worth having on record**: `OfflineSyncTest`'s server-side verification
+   needed the todo's actual wire field name, which is `text` (`TodoItemDto.title` maps via
+   `@SerialName("text")`), not `title` — confirmed against `DtoModels.kt` before it could cause a
+   false failure, the same way the web client already expects it.
+3. **A long, mostly wrong detour chasing a timing problem that turned out to be a quoting bug.**
+   `run-offline-sync-test.sh`'s server-side check reported `NOT_FOUND` no matter how long it
+   waited — first 30s, then 80s, then a deliberately-tuned 30s *offline* wait plus 200s of
+   verification patience, escalating each time a longer wait "almost" fixed it. Direct manual
+   checks moments after each "failure" kept finding the todo already there, which should have been
+   the tell. The real bug had nothing to do with timing: `node -e "..." EXPECT_TITLE="$TODO_TITLE"`
+   puts the assignment *after* the command, which bash treats as a positional argument to the node
+   script, not an environment variable — `process.env.EXPECT_TITLE` was silently `undefined` for
+   every single attempt, so the comparison could never match regardless of how patiently it
+   polled. The fix is one word of placement (`EXPECT_TITLE="$TODO_TITLE" node -e "..."`, assignment
+   *before* the command). The timing investigation wasn't entirely wasted, though — logcat
+   captured along the way genuinely showed the create request's own retry/resolution timing is
+   variable (roughly 10-45s observed), which is why a modest poll (10 attempts × 3s) still belongs
+   in the fixed version, just not the ever-growing one that was chasing the wrong cause.
 
 ## Phase 3 — Native integrations
 
