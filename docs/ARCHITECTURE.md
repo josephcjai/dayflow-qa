@@ -11,10 +11,11 @@
    network, through the same reverse-proxy topology production uses.
 3. **Disposable, not staged.** Nothing here is a long-lived shared environment. Every CI run (and
    every local run) stands the stack up from a pinned ref and tears it down after.
-4. **Room for mobile without a rewrite.** DayFlow's Phase 3 (Flutter mobile app) isn't built yet,
-   but it will talk to the *same* REST API this repo already tests. The layering below is chosen so
-   that adding mobile UI tests later is additive — a new top-level folder and a new CI job — not a
-   restructure.
+4. **Room for mobile without a rewrite.** The DayFlow mobile app has now been delivered (native
+   Android/Kotlin/Compose — see the correction in §5) and talks to the *same* REST API this repo
+   already tests. The layering below was chosen so that adding mobile testing was additive — a new
+   top-level folder and its own tooling — not a restructure, and that held true even though the
+   app itself turned out different from what was originally assumed.
 
 ## 2. System diagram
 
@@ -22,8 +23,8 @@
                                    dayflow-qa (this repo)
  ┌───────────────────────────────────────────────────────────────────────────┐
  │                                                                            │
- │   api/            e2e/                mobile/ (reserved,                 │
- │   Vitest+fetch     Playwright           not implemented — see §5)         │
+ │   api/            e2e/                (mobile/ now lives as its own      │
+ │   Vitest+fetch     Playwright          sibling project — see §5)          │
  │       │               │                        │                          │
  │       │        loads http://dayflow-qa.local:8280/  (see §4)             │
  │       │               │                        │ (future: same API,      │
@@ -108,31 +109,34 @@ bypassed.
 Layer 1 (`api/`) tests are unaffected by any of this — they call `API_BASE_URL`
 (`http://localhost:5100/api`) directly over HTTP and never load the frontend.
 
-## 5. Accommodating future mobile UI testing (Phase 3, not yet built)
+## 5. Mobile testing — superseded, see `mobile/docs/`
 
-Nothing here is implemented — DayFlow's Flutter app doesn't exist yet — but the layout is reserved
-so it slots in without touching the layers that already work:
+**This section originally assumed a Flutter app, tested with Maestro/Appium, reachable via the
+same hosts-file redirect as web (§4).** As of 2026-11-11 the mobile app has actually been
+delivered, and reading its real source shows all three of those assumptions were wrong:
 
-- **The API layer needs zero changes.** A Flutter app talks to the same
-  `/api/auth`, `/api/schedule`, `/api/habits`, `/api/todos` contract a browser does. Everything in
-  `api/` and `shared/` (test-user factory, fixture builders) is UI-agnostic already and doubles as
-  mobile's backend coverage on day one of Phase 3.
-- **`mobile/`** is reserved for the UI-driving layer, parallel to `e2e/`. Framework choice is
-  deferred to when the app exists (an emulator/build target changes the calculus), but the leading
-  candidates given a Flutter target are **Maestro** (fast to write, good Flutter accessibility-tree
-  support, minimal CI setup) and **Appium + the Flutter driver plugin** (heavier, but needed if
-  device-lab/BrowserStack-style cross-device matrices become a requirement). See
-  [mobile/README.md](../mobile/README.md).
-- **Environment reuse:** the mobile layer targets the exact same `dayflow-qa` stack (§2) an
-  emulator/simulator can reach — no separate backend, no separate database. The same
-  `docker-compose.test.yml`, the same pinned-ref checkout, the same `dayflow-qa.local` hostname
-  strategy (an Android emulator needs `10.0.2.2` instead of `127.0.0.1` for the hosts mapping;
-  iOS simulators can use the host's `127.0.0.1` directly — noted in `mobile/README.md` for when it's
-  built).
-- **CI shape:** no GitHub Actions workflow right now — removed 2026-09-02, see
-  `docs/TECHNICAL_PLAN.md`'s Phase 0 note. `npm run test:api` / `test:e2e` run locally as
-  independent commands against one stack-up; a future `test:mobile` slots in the same way, and all
-  three would become independent CI jobs if/when Actions is usable again.
+- It is **native Android (Kotlin, Jetpack Compose)**, not Flutter — so Maestro/Appium are not the
+  right tooling; AndroidX Test (UI Automator + Espresso, cross-app instrumented) is, since the app
+  already ships those test dependencies unused.
+- Its debug build's backend URL is a **hardcoded `10.0.2.2` IP literal** with no hostname-sensing
+  logic, unlike this web app's `window.location.hostname`-based approach — so the hosts-file trick
+  this doc describes in §4 has no equivalent on mobile, and the one port it can reach (443) is
+  already bound by `dayflow-web-prod`, ruling out host-side redirection entirely. A different,
+  guest-side (inside the emulator only) network isolation technique is required.
+
+Given how substantially different the real problem turned out to be, mobile QA now has its own
+fully separate documentation tree rather than a subsection here: see
+**[`mobile/docs/ARCHITECTURE.md`](../mobile/docs/ARCHITECTURE.md)**,
+**[`mobile/docs/NETWORK_ISOLATION.md`](../mobile/docs/NETWORK_ISOLATION.md)**, and
+**[`mobile/docs/GROUND_RULES.md`](../mobile/docs/GROUND_RULES.md)**. The one idea from the original
+note that *did* hold up is still true and is restated there: the mobile app talks to the same REST
+API this repo already tests, so `api/` and `shared/`'s contract fixtures double as mobile's backend
+coverage rather than being reinvented.
+
+`mobile/` is a fully independent sibling project under this repo (its own Gradle build, own
+dependencies, own lifecycle scripts) — not a module of the web stack described in §§2-4 above, and
+not sharing CI, ports, or tooling with it. See [`mobile/README.md`](../mobile/README.md) for why
+that separation matters.
 
 ## 6. Environments this repo can target
 

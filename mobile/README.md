@@ -1,55 +1,36 @@
-# Mobile UI testing — reserved, not implemented
+# DayFlow Mobile QA
 
-DayFlow's Phase 3 (Flutter mobile app) has not been built yet. Per the onboarding doc: "no mobile
-app" is a roadmap gap, not a bug to chase, and this repo shouldn't build speculative coverage for
-a UI that doesn't exist. This folder exists so that when Phase 3 ships, mobile testing is
-additive — a new layer next to `api/` and `e2e/` — not a redesign. See
-[docs/ARCHITECTURE.md §5](../docs/ARCHITECTURE.md#5-accommodating-future-mobile-ui-testing-phase-3-not-yet-built)
-and [docs/TECHNICAL_PLAN.md Phase 3](../docs/TECHNICAL_PLAN.md#phase-3--mobile-ui-future-gated-on-devs-flutter-app-shipping).
+This folder is the home for everything related to testing the **DayFlow Android app**. It is a sibling of the web QA work that already lives at the root of this repo (`api/`, `e2e/`, `docs/`) — not a subdirectory of it, and not sharing any of its tooling, dependencies, config, or CI.
 
-## What already covers mobile, today, with zero extra work
-A Flutter app talks to the same `/api/auth`, `/api/schedule`, `/api/habits`, `/api/todos` REST
-contract a browser does. Everything in [`../api/`](../api/) and [`../shared/`](../shared/)
-(test-user factory, the `ApiClient` wrapper) is UI-agnostic already — it's testing DayFlow's
-*backend*, which mobile will depend on identically. That coverage doesn't wait for Phase 3.
+## Why this is a separate track
 
-## What's actually deferred: driving the mobile UI itself
-When there's a real Flutter build to point at, pick between:
+The web QA stack is Node.js/TypeScript/Playwright, driving a browser against an HTTP server. The mobile app is a native Android (Kotlin, Jetpack Compose) binary, driven by the Android instrumentation framework (Gradle, JVM 17, AVDs). These are different runtimes, different package managers, different CI jobs, and different failure domains. Folding mobile test code into the same `package.json`/`node_modules`/Playwright config as the web suite would create exactly the kind of cross-contamination risk the user asked to avoid — a bad mobile dependency breaking a web `npm install`, a shared `.env` leaking the wrong base URL into the wrong suite, or a mobile CI job accidentally triggering web test infrastructure. Keeping `mobile/` as a fully independent root-level project (own Gradle build, own `.gitignore` entries, own lifecycle scripts) means the two suites can be deleted, upgraded, or broken independently with zero blast radius on each other.
 
-| | [Maestro](https://maestro.mobile.dev) | Appium (+ Flutter driver) |
-|---|---|---|
-| Test format | Declarative YAML flows | WebdriverIO/similar, imperative |
-| Setup cost | Low — single binary, no server | Higher — Appium server, driver plugin, capabilities config |
-| Flutter support | Good, via the accessibility tree | Good, via the official Flutter integration driver |
-| Best fit when | Fast flow coverage is the priority | A real device-lab/BrowserStack-style matrix is needed |
+This mirrors the original intent already on record in this repo (see `docs/ARCHITECTURE.md` and the root `README.md`), written before the mobile app existed, which reserved a `mobile/` folder for exactly this purpose. What has changed since that placeholder was written is the **facts on the ground**: the delivered app is native Android (Kotlin/Compose), not Flutter, which changes the toolchain recommendation. That correction is explained in detail in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-Default recommendation: start with Maestro for speed; move to (or add) Appium only if
-cross-device-matrix coverage becomes an actual requirement, not preemptively.
+## Status
 
-## How it will plug into the existing stack
-- **No separate backend.** The mobile layer targets the same `dayflow-qa` stack
-  (`docker-compose.test.yml`) an emulator/simulator can reach — same pinned checkout, same
-  isolated Postgres, same ports.
-- **Reachability differs by platform, not by backend:**
-  - Android emulator → host loopback is `10.0.2.2`, not `127.0.0.1`; the `dayflow-qa.local` hosts
-    entry needs an emulator-side equivalent (either the emulator's own hosts file, or point the
-    build's API base at `10.0.2.2:<QA_API_PORT>` directly for local runs).
-  - iOS simulator → can reach the host's `127.0.0.1`/hosts entries directly.
-  - Physical devices / CI device farms → need the QA stack reachable over the local network or a
-    tunnel; not designed yet, since there's no app to test against.
-- **CI shape:** no GitHub Actions workflow right now (removed — see
-  `docs/TECHNICAL_PLAN.md`'s Phase 0 note); `test:api`/`test:e2e` run as independent local commands
-  sharing one stack-up. A future `test:mobile` slots in the same way: boot an emulator, install the
-  build, run this folder's flows against the same running stack.
+**Documentation phase — no test code yet.** Per instruction, this round produces the strategy/architecture/design documents only. Implementation (the actual Gradle harness, AVD automation, and test suites) is a separate, subsequent phase that should only start after these documents are reviewed.
 
-## Suggested folder shape once this is built
-```
-mobile/
-├── README.md          (this file)
-├── flows/              # if Maestro: *.yaml flow files
-│   or specs/            # if Appium: *.spec.ts
-└── mobile.config.ts    # emulator/capabilities config, env wiring to shared/env.ts
-```
+## Start here
 
-Nothing under `flows/`/`specs/` exists yet — don't scaffold fake tests for an unbuilt app; wire this
-up when there's a real build artifact to point at.
+Read in this order:
+
+1. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — what was actually delivered, how the QA system is shaped, why each tooling choice was made.
+2. [`docs/GROUND_RULES.md`](docs/GROUND_RULES.md) — the non-negotiable constraints this QA track operates under (mirrors the web `docs/GROUND_RULES.md`, adapted for Android).
+3. [`docs/NETWORK_ISOLATION.md`](docs/NETWORK_ISOLATION.md) — the single hardest technical problem in this whole effort (the app's backend URL is hardcoded, and the one host port it can reach is already occupied by the dev stack) and the reasoned solution.
+4. [`docs/TECHNICAL_PLAN.md`](docs/TECHNICAL_PLAN.md) — the phased build-out plan, test pyramid, and "done when" criteria for each phase.
+
+## Quick facts about the delivered app (verified by reading the actual source, not the dev team's docs)
+
+| Fact | Value |
+|---|---|
+| Platform | Native Android, Kotlin, Jetpack Compose (Material 3) |
+| Package / applicationId | `com.dayflow.app` |
+| Min / Target / Compile SDK | 26 / 35 / 35 |
+| Architecture | Clean Architecture (Presentation/Domain/Data), Hilt DI, Room (offline-first), Retrofit/OkHttp |
+| Debug backend URL | hardcoded `https://10.0.2.2/api/` (no QA/staging variant, no hostname-sensing) |
+| Debug TLS behavior | trust-all `X509TrustManager` + always-true hostname verifier (debug builds only) |
+| Release backend URL | real production (`https://dayflowlive.com/api`), normal TLS validation |
+| Existing test scaffolding | `androidx.test`, Espresso, Compose UI Testing dependencies are already declared in `mobile/app/build.gradle.kts` but unused — no test files exist yet |
+| Dev team's own roadmap | `docs/MOBILE_APP_ROADMAP.md` (dev repo) lists Milestone 5 ("QA Testing, Store Signing & Android Production Release") and Test Gate 8 ("Final user sign-off") as explicitly open — this QA engagement is the expected next step |

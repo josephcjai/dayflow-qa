@@ -14,7 +14,7 @@ and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the test stack is isola
 |---|---|---|---|
 | API / integration | [api/](api/) | Vitest + native `fetch` | **Priority — build first** |
 | Web E2E | [e2e/](e2e/) | Playwright | Small, targeted set |
-| Mobile UI (future) | [mobile/](mobile/) | TBD (Maestro/Appium) — reserved | Scaffold only, not implemented |
+| Mobile (separate track) | [mobile/](mobile/) | AndroidX Test (UI Automator + Espresso) — own Gradle project | Strategy/architecture docs complete; no test code yet |
 | Contract pin | [contract/](contract/) | Markdown + drift script | Tracks dev's published API contract |
 | Shared fixtures | [shared/](shared/) | TS helpers | Used by every layer above |
 
