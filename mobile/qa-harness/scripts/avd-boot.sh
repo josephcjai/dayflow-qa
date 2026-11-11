@@ -18,7 +18,7 @@ if [ -f "$PIDFILE" ] && "$ADB" devices | grep -q "^emulator-"; then
 fi
 
 echo "Booting $AVD_NAME headlessly (log: $LOG)..."
-nohup "$EMULATOR" -avd "$AVD_NAME" -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -netfast > "$LOG" 2>&1 &
+nohup "$EMULATOR" -avd "$AVD_NAME" -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$LOG" 2>&1 &
 echo $! > "$PIDFILE"
 disown
 

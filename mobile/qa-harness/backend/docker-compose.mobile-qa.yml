@@ -1,0 +1,82 @@
+# QA's own backend stack for mobile testing. Mirrors ../../../docker-compose.test.yml (the web
+# suite's stack) in spirit and in contract-fixture conventions (see mobile/docs/ARCHITECTURE.md
+# §7), but is a FULLY SEPARATE set of containers, ports, and a separate named volume — distinct
+# project name (-p dayflow-mobile-qa, set by the lifecycle scripts) so `docker compose` never
+# treats this as the same project as the web stack. Per mobile/docs/GROUND_RULES.md rule 4, this
+# is not a shared running instance with anything a developer, or the web QA suite, is using.
+#
+# Differences from the web stack that aren't just renaming:
+#   - No static-frontend nginx service — the mobile app has no web UI to serve, it only ever
+#     talks to /api/*.
+#   - An extra TLS-terminating reverse proxy (nginx-mobile-tls) in front of the API. The mobile
+#     app's hardcoded debug base URL is `https://10.0.2.2/api/` — an HTTPS URL — so whatever QA
+#     redirects that traffic to (see ../scripts/network-isolation-poc.sh and
+#     mobile/docs/NETWORK_ISOLATION.md §4) must actually speak TLS, even with a self-signed,
+#     unverified-by-design cert (debug builds trust any certificate — see NETWORK_ISOLATION.md §5).
+#     The web stack has no equivalent because browser E2E tests go over plain HTTP to
+#     dayflow-qa.local.
+#
+# Bring up:   ../scripts/backend-up.sh
+# Tear down:  ../scripts/backend-down.sh
+services:
+  postgres-mobile-qa:
+    image: postgres:15-alpine
+    container_name: dayflow-mobile-qa-postgres
+    environment:
+      POSTGRES_USER: ${DB_USER:-dayflow_mobile_qa}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-dayflow_mobile_qa_test_only}
+      POSTGRES_DB: ${DB_NAME:-dayflow_mobile_qa}
+    ports:
+      - "${MOBILE_QA_DB_PORT:-5544}:5432"
+    volumes:
+      - ${DEV_CHECKOUT_DIR:-../../../.dev-checkout/DayFlow}/server/src/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - dayflow_mobile_qa_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-dayflow_mobile_qa} -d ${DB_NAME:-dayflow_mobile_qa}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api-mobile-qa:
+    build:
+      # Same pinned, read-only checkout and the same QA-authored Dockerfile.qa the web stack
+      # already builds with (see ../../../scripts/checkout-dev-ref.mjs) — not a second,
+      # independently-invented build recipe.
+      context: ${DEV_CHECKOUT_DIR:-../../../.dev-checkout/DayFlow}/server
+      dockerfile: Dockerfile.qa
+    container_name: dayflow-mobile-qa-api
+    depends_on:
+      postgres-mobile-qa:
+        condition: service_healthy
+    environment:
+      PORT: 5000
+      NODE_ENV: test
+      JWT_SECRET: ${JWT_SECRET:-mobile-qa-test-only-secret-do-not-use-in-prod}
+      ALLOWED_ORIGINS: ${MOBILE_QA_ALLOWED_ORIGIN:-https://10.0.2.2}
+      DB_HOST: postgres-mobile-qa
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-dayflow_mobile_qa}
+      DB_USER: ${DB_USER:-dayflow_mobile_qa}
+      DB_PASSWORD: ${DB_PASSWORD:-dayflow_mobile_qa_test_only}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-123456789-qa-fake-client-id.apps.googleusercontent.com}
+    ports:
+      # Exposed directly (plain HTTP) for QA's own fixture-seeding script only — the app under
+      # test never talks to this port. Mirrors how ../../../api/*.spec.ts hits api-qa's own port
+      # directly rather than going through nginx-qa for test setup.
+      - "${MOBILE_QA_API_PORT:-5101}:5000"
+
+  nginx-mobile-tls:
+    image: nginx:1.27-alpine
+    container_name: dayflow-mobile-qa-nginx-tls
+    depends_on:
+      - api-mobile-qa
+    volumes:
+      - ./nginx-mobile-qa.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    ports:
+      # This is the port the guest-side iptables DNAT rule (NETWORK_ISOLATION.md §4) redirects
+      # the app's https://10.0.2.2:443 traffic to.
+      - "${MOBILE_QA_TLS_PORT:-8543}:443"
+
+volumes:
+  dayflow_mobile_qa_pgdata:

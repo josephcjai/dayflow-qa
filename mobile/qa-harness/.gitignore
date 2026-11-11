@@ -4,6 +4,7 @@ build/
 local.properties
 .idea/
 *.iml
-artifacts/*.apk
-artifacts/*.log
-artifacts/*.pid
+artifacts/
+
+backend/.env.mobile-qa
+backend/certs/
