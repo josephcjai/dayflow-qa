@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        Deliberately minimal: this module has no UI of its own and no launcher Activity.
+        Its only job is to host androidTest code that drives the already-installed
+        DayFlow app (com.dayflow.app) from the outside, via UiAutomator.
+    -->
+
+    <!--
+        Android 11+ package visibility: without this, PackageManager.getPackageInfo /
+        getLaunchIntentForPackage for another app's package silently fail with
+        NameNotFoundException, even though the package is actually installed. This grants
+        the harness visibility into exactly one other package (the app under test) and
+        nothing else — it is not a QUERY_ALL_PACKAGES permission and has no effect on
+        com.dayflow.app itself.
+    -->
+    <queries>
+        <package android:name="com.dayflow.app" />
+    </queries>
+</manifest>

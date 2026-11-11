@@ -17,12 +17,72 @@ QA owns the middle two layers and the release smoke layer. It does not duplicate
 
 ## Phase 0 — Harness scaffold & network isolation proof-of-concept
 
-- Create `mobile/qa-harness/` as an independent Gradle project (own `settings.gradle.kts`, own `build.gradle.kts`) — **not** a module inside the dev checkout. Declares `androidx.test` (JUnit4 runner, Espresso, UI Automator) as its only app-facing dependencies.
-- Script to build the dev's debug APK from the pinned, read-only checkout (the same `.dev-checkout/DayFlow` + pinned-ref mechanism web QA already uses — see root `docs/GROUND_RULES.md` rule 4), i.e. `./gradlew :app:assembleDebug` run from inside the read-only checkout, with the resulting `app-debug.apk` copied out to a QA-owned build-artifacts location. This is "building from source you can read," not "modifying the dev repo" — nothing is written back into the checkout.
-- QA-owned AVD creation/teardown script (`avdmanager create avd ... --package "system-images;android-35;google_apis;x86_64"`), analogous to the web suite's `docker-compose.test.yml` lifecycle scripts.
-- First empirical validation of the `NETWORK_ISOLATION.md` §4 design: `adb root`, apply the guest-side `iptables` DNAT rule, confirm a request from the installed debug APK actually lands on a QA-owned listener on the redirected port, with zero changes to host networking and zero effect on the host's real port 443 (verify `dayflow-web-prod`, if running, is completely unaffected throughout).
-- First empirical validation of cross-app instrumentation: a minimal QA test APK with `targetPackage="com.dayflow.app"`, installed alongside the dev's unmodified debug APK on the QA AVD, successfully launches `MainActivity` and asserts on *something* visible (even just "the welcome screen appeared") via `adb shell am instrument`.
-- **Done when**: a single script spins up a fresh QA AVD, installs both APKs, redirects debug-build traffic to a QA-owned stub listener (not yet the real backend), runs one trivial instrumented assertion, and tears the AVD down — all while a `curl https://localhost/` against the dev's real `dayflow-web-prod` (if running) returns unaffected, confirming no disturbance occurred.
+**Status: complete and empirically validated (2026-11-11), not just designed.** Everything below was
+actually built and run, not merely planned — see the validation log at the end of this section for
+exactly what was executed and observed.
+
+- `mobile/qa-harness/` exists as an independent Gradle project (own `settings.gradle.kts`, own
+  `build.gradle.kts`, own version catalog) — **not** a module inside the dev checkout. Its one
+  module (`:harness`) depends only on `androidx.test` (JUnit4 runner, Espresso, UI Automator).
+- `scripts/build-dev-apk.sh` builds the dev's debug APK from the pinned, read-only checkout (the
+  same `.dev-checkout/DayFlow` + pinned-ref mechanism web QA already uses — see root
+  `docs/GROUND_RULES.md` rule 4): `./gradlew :app:assembleDebug` run from inside the read-only
+  checkout, with the resulting `app-debug.apk` copied out to `qa-harness/artifacts/`. This is
+  "building from source you can read," not "modifying the dev repo" — the only file written into
+  the checkout is a gitignored, machine-local `local.properties` (SDK path), exactly as an IDE
+  would write; no tracked file is touched.
+- `scripts/avd-create.sh`, `scripts/avd-boot.sh`, `scripts/avd-teardown.sh` manage a QA-owned AVD
+  (`dayflow_qa_avd`, `system-images;android-36;google_apis;x86_64` — API 36 rather than the
+  34/35 guessed at in `ARCHITECTURE.md` §6, because that's the image actually available locally;
+  the reasoning in §6 about why a small, deliberate API-level set beats exhaustive coverage still
+  holds). Boots headless (`-no-window -gpu swiftshader_indirect`) — a windowed boot was tried
+  first and got stuck indefinitely on `UpdateLayeredWindowIndirect` errors in this non-interactive
+  environment, confirming headless is also the *correct* choice here, not just a CI nicety.
+- `scripts/network-isolation-poc.sh` is the empirical validation of the `NETWORK_ISOLATION.md` §4
+  design: `adb root` (confirmed `uid=0`), apply the guest-side `iptables` DNAT rule, start a
+  QA-owned stub listener, and prove a raw request sent from *inside* the guest to `10.0.2.2:443`
+  (the app's literal hardcoded target) is actually redirected to the stub — while the dev's real
+  `dayflow-web-prod` container stays bound to host port 443 throughout and keeps answering
+  normally. Rule is flushed at the end of the script.
+- `scripts/run-smoke-test.sh` is the empirical validation of cross-app instrumentation: installs
+  the dev's unmodified debug APK, the QA harness app, and its test APK side by side, then runs
+  `com.dayflow.qa.harness.CrossAppLaunchSmokeTest` via `adb shell am instrument`. **This confirmed
+  a simpler mechanism than `ARCHITECTURE.md` §4 first proposed**: plain UI Automator
+  (`UiDevice`/`By`/`Until`), with the harness self-instrumenting (no `targetPackage` manifest
+  override needed at all), was sufficient to launch and detect the dev's app. The one real fix
+  required: Android 11+ package visibility blocks `PackageManager.getPackageInfo`/
+  `getLaunchIntentForPackage` for another app unless a `<queries>` element names it — added to
+  `harness/src/main/AndroidManifest.xml`, scoped to exactly one package, with no effect on
+  `com.dayflow.app` itself.
+- **Done when** (met): running `avd-boot.sh` → `network-isolation-poc.sh` (prints `PASS`) →
+  `run-smoke-test.sh` (prints `OK (2 tests)`) → `avd-teardown.sh`, each as a standalone script
+  invocation, succeeds end to end, while `docker ps` and a direct `curl` against the dev's real
+  `dayflow-web-prod` on host port 443 are confirmed unaffected before, during, and after.
+
+**Validation log (2026-11-11):**
+1. `build-dev-apk.sh` equivalent (run manually first, then confirmed via the script): debug APK
+   built successfully offline from cached Gradle/dependency state.
+2. `dayflow_qa_avd` created — confirmed it sits alongside, and never touches, the pre-existing
+   `Medium_Phone_API_36.0` and `Pixel_6` AVDs already on this machine.
+3. Cold boot succeeded headless; `adb root` returned `uid=0(root)`.
+4. `iptables -t nat` DNAT rule applied; a request from inside the guest to `10.0.2.2:443` returned
+   the QA stub's response (`QA-STUB-LISTENER-OK`), not a connection failure — proving the redirect
+   is real, not just plausible on paper.
+5. Throughout, `docker ps` showed `dayflow-web-prod` continuously `Up`, and
+   `curl https://localhost:443/` continuously returned `HTTP 200` — the dev environment was never
+   disturbed.
+6. Cross-app instrumentation smoke test: first run failed both assertions due to package
+   visibility (fixed with `<queries>`); second run's launch assertion failed on a 15s timeout even
+   though `dumpsys window` showed the app *had* become focused — cold start (Hilt/Room/KSP init,
+   Compose JIT warmup, software-rendered emulator) was just slower than the arbitrary 15s guess;
+   raised to 45s and reran from a true cold start (`am force-stop` first) — passed in ~20s.
+7. Full scripted lifecycle (`avd-boot.sh` → `network-isolation-poc.sh` → `run-smoke-test.sh` →
+   `avd-teardown.sh`) re-run end to end as standalone script invocations (not manual commands) to
+   confirm the scripts themselves work, not just the hand-run commands that produced them. One bug
+   found and fixed in `avd-teardown.sh`: its belt-and-suspenders PowerShell cleanup step matched
+   processes by command-line substring, which included its *own* `powershell.exe` invocation (the
+   AVD name was embedded in that same command line) — it would self-terminate mid-loop before
+   reaching the actual leftover process. Fixed by excluding PowerShell's own `$PID` from the match.
 
 ## Phase 1 — QA backend stack & contract reuse
 
@@ -54,8 +114,19 @@ Mirrors the web suite's own prioritization logic (auth and isolation first, sinc
 
 Per the lesson already learned on the web side (`docs/TECHNICAL_PLAN.md` Phase 0 note: a prior CI workflow here failed 13/13 times for account/billing reasons unrelated to actual test content, and was removed rather than leave a misleading red X) — **do not** stand up mobile CI automation speculatively. Once Phases 0-4 are proven reliable when run by hand, evaluate whether a CI runner can actually host an Android emulator (nested virtualization support varies a lot by runner) before investing in automating it. If it can't, document the manual run procedure clearly and move on, the same way web QA did.
 
-## Open questions to resolve empirically in Phase 0 (flagged honestly, not assumed away)
+## Open questions resolved in Phase 0
+
+- ~~Does cross-app instrumentation hit hard blockers requiring a `targetPackage` manifest
+  override?~~ **Resolved: no.** Plain UI Automator, self-instrumenting (harness app instrumenting
+  itself, driving the dev app only through `UiDevice`), was sufficient for launch-and-detect.
+  `ARCHITECTURE.md` §4 is updated accordingly — the `targetPackage` override path documented there
+  is now a fallback to reach for only if a future flow genuinely needs it, not the primary plan.
+- ~~Does the guest-side `iptables` DNAT rule actually redirect real traffic, not just apply
+  without erroring?~~ **Resolved: yes**, confirmed with a real request/response round trip, not
+  just `iptables -L` showing the rule present.
+
+## Open questions still to resolve in later phases
 
 - Does Google Sign-In's Credential Manager / GoogleID flow work against a "Google APIs" (non-Play) system image with a QA-owned test Google account, or does it require "Google Play" images (which can't be rooted for the network redirect)? If it doesn't work on Google APIs images, auth testing may need a second, non-rooted AVD plus a different network-isolation approach scoped to just that one flow.
-- Does cross-app instrumentation (§`ARCHITECTURE.md` §4) hit any hard blockers with Compose's semantics tree access that Espresso/UI Automator's `UiObject2`-based fallback can't work around cleanly? If so, document the specific flows affected and the workaround cost.
-- Confirm empirically that the guest-side `iptables` DNAT rule survives app restarts within a single AVD session (it should, since it's a kernel-level rule in the guest, not tied to any one process) and gets correctly cleared when the AVD is wiped.
+- Does asserting on specific Compose UI elements (not just "is the app foregrounded") hit friction without `testTag`/semantics properties on the dev app's composables? None are set today, so matching will likely have to rely on text/content-description — worth a low-effort recommendation to the dev team (same spirit as `NETWORK_ISOLATION.md` §7) once Phase 2 UI assertions are actually being written and the friction is concrete rather than hypothetical.
+- Confirm the guest-side `iptables` DNAT rule survives app restarts within a single AVD session (expected to, since it's a kernel-level rule in the guest, not tied to any one process) and gets correctly cleared when the AVD is wiped — not yet exercised across an app restart, only across one request.
