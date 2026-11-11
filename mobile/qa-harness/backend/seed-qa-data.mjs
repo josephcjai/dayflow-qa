@@ -18,17 +18,30 @@ import { fileURLToPath } from 'node:url';
 
 const baseUrl = process.env.MOBILE_QA_API_BASE_URL || 'http://localhost:5101/api';
 
+// Local date components, not Date.toISOString() (which is UTC) — IST is UTC+5:30, so
+// toISOString().slice(0, 10) would return *yesterday's* date for any run between 00:00 and 05:29
+// local time, silently seeding the wrong day relative to what the device (LocalDate.now(),
+// device-local-timezone) considers "today". Not yet triggered in practice, but a real latent bug
+// worth fixing on sight — see the longer explanation in seed-golden-time-lock.mjs, where this was
+// first noticed.
+function localDateStr(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function mondayOfThisWeek() {
   const now = new Date();
   const day = now.getDay(); // 0 = Sunday
   const diffToMonday = day === 0 ? -6 : 1 - day;
   const monday = new Date(now);
   monday.setDate(now.getDate() + diffToMonday);
-  return monday.toISOString().slice(0, 10);
+  return localDateStr(monday);
 }
 
 function todayDateStr() {
-  return new Date().toISOString().slice(0, 10);
+  return localDateStr(new Date());
 }
 
 function nextHalfHourSlot() {

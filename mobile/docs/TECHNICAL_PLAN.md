@@ -111,6 +111,64 @@ Mirrors the web suite's own prioritization logic (auth and isolation first, sinc
 4. **Offline-first sync** — airplane-mode mutation queuing, `WorkManager` sync-on-reconnect, exponential backoff behavior. Requires the AVD's network to be toggled off/on mid-test (via `adb shell svc wifi/data`), which is itself guest-only and has no host-network effect.
 - **Done when**: each flow above has at least one passing cross-app-instrumented test against the QA backend stack, and the Golden Time-Lock Rule specifically has both a "past slot" and "future slot" case, since that asymmetry is the whole point of the rule.
 
+**Item 2 (Golden Time-Lock Rule) status: complete and empirically validated (2026-11-11).** Items 1
+(already substantially covered by Phase 1's `LoginAndSeededDataTest`, now refactored to share
+helpers with the time-lock test), 3, and 4 remain for a future round.
+
+- `harness/.../TestSupport.kt` is a new shared object extracted once `LoginAndSeededDataTest` and
+  the new `GoldenTimeLockTest` started needing the same fragile selector logic: `launchApp`,
+  `submitLogin`, `pollUntilVisible` (handles the permission dialog **and**, now, scrolling a
+  far-off-screen slot into view), `clickTextContains` (retries through staleness), and
+  `findInputFieldBelowLabel` (locates an OutlinedTextField's input node by position, since Compose
+  exposes no label-to-field association UiAutomator can query directly).
+- `backend/seed-golden-time-lock.mjs` seeds a past slot and a future slot — both with a non-blank
+  `plannedTask`, the exact precondition for the lock — through the public API only.
+- `GoldenTimeLockTest` logs in, opens the past slot and asserts the "Baseline Plan Locked" banner
+  is shown and the Planned Task field is disabled, then opens the future slot and asserts neither.
+  Confirmed passing three consecutive runs.
+
+**Debugging story:** the first design seeded fixed clock-time slots (00:00 "always past",
+23:00 "almost always future" barring a run in the last hour of the day) for a clean,
+date-independent past/future classification. This traded one small, well-understood timing risk
+for a much bigger practical problem: the schedule screen auto-scrolls to "now" and its 48-slot
+LazyColumn only composes items near the current scroll position, so a slot far from "now" needs
+real, repeated scrolling just to exist in the accessibility tree at all — and that turned out to
+be genuinely unreliable against this specific Compose list, through several layers of failure:
+
+1. `By.scrollable(true)` correctly distinguishes the tall vertical slot list from the short
+   horizontal day-selector row (pick the tallest match), but a first attempt using raw full-screen
+   `swipe()` coordinates was too blunt — enough repeated swipes ended up interacting with
+   something other than the slot list entirely (landed on an unrelated settings-looking screen).
+   Switched to `UiObject2.scroll()`, which only acts within that specific node's own bounds.
+2. `UiObject2.scroll()`'s own return value (whether it believes it can scroll further) was
+   observed to report `false` after a single step, even though the list visibly had far more
+   content in that direction — a mismatch between UiAutomator's classic View-based "did this
+   scroll do anything" heuristic and Compose's semantics-based scrolling. Stopped trusting that
+   signal; made a fixed, generous number of scroll attempts instead, checking after every one.
+3. Finding a scrollable node at all intermittently failed even with a retry window, apparently
+   because the screen can briefly be mid-transition (a `ProgressBar` was observed in the tree at
+   exactly that point once) when the check runs.
+4. After a scroll search found the target, clicking it intermittently threw
+   `StaleObjectException` (the list was still settling — fling momentum, recomposition — between
+   confirming presence and the click executing) or, worse, failed with "not found at all" (the
+   same fling momentum carrying the target back out of the composed range). The real bug here:
+   the first retry wrapper only caught `StaleObjectException` — "not found" fell straight through
+   the one-shot `?: throw` with **no retry at all**, silently defeating the retry budget for
+   exactly the failure mode it was meant to guard against. Fixed by catching broadly and adding
+   `device.waitForIdle()` before each attempt.
+
+Each of those fixes made the deep-scroll approach *more* reliable, but never fully reliable —
+eventually the right fix was to stop needing deep scrolling at all: both slots are now chosen
+*relative to "now"* (exactly one 30-minute step before and after "now"'s own slot, with "now"
+itself rounded to its slot boundary first so the offsets are exact), landing within or very close
+to the auto-scrolled viewport essentially every time. The scroll-and-search machinery in
+`pollUntilVisible` stays in place as a fallback (and is exercised correctly when needed — confirmed
+during this debugging), but is no longer load-bearing for this test. A real, independent bug was
+also fixed along the way: both seed scripts computed "today" via `Date.toISOString()`, which is
+UTC — IST is UTC+5:30, so any run between 00:00 and 05:29 local time would have silently seeded
+the wrong calendar day relative to the device's own local-timezone `LocalDate.now()`. Fixed to use
+local date components everywhere.
+
 ## Phase 3 — Native integrations
 
 - Glance home-screen widget: verify it renders the current slot and that its "Done" button mutation round-trips through the QA backend.

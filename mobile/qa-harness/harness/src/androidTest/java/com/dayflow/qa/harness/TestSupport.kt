@@ -1,0 +1,183 @@
+package com.dayflow.qa.harness
+
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+
+/**
+ * Shared, black-box UI-interaction helpers for driving the unmodified com.dayflow.app via
+ * UiAutomator only — see mobile/docs/ARCHITECTURE.md §4. Extracted here once the same fragile
+ * selector logic (disambiguating Compose's merged/unlabeled accessibility nodes) started getting
+ * duplicated across test files; every quirk documented here was found the hard way against the
+ * real app, not guessed.
+ */
+object TestSupport {
+
+    const val TARGET_APP_PACKAGE = "com.dayflow.app"
+
+    fun arg(name: String): String =
+        InstrumentationRegistry.getArguments().getString(name)
+            ?: throw IllegalStateException("Missing instrumentation argument: $name")
+
+    fun launchApp(device: UiDevice) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.packageManager.getLaunchIntentForPackage(TARGET_APP_PACKAGE)!!
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .let(context::startActivity)
+        check(device.wait(Until.hasObject(By.pkg(TARGET_APP_PACKAGE).depth(0)), 45_000)) {
+            "App did not come to the foreground"
+        }
+    }
+
+    /**
+     * Fills the default "Sign In" tab's two fields and taps the real submit button. Does NOT
+     * wait for the result — callers decide what "logged in" looks like for their own screen
+     * (see [pollUntilVisible], which should be used right after this to handle the
+     * POST_NOTIFICATIONS dialog whose timing isn't fixed).
+     */
+    fun submitLogin(device: UiDevice, email: String, password: String) {
+        val fields = device.wait(Until.findObjects(By.clazz("android.widget.EditText")), 15_000)
+        check(fields != null && fields.size >= 2) { "Expected at least 2 input fields on the auth screen" }
+        fields[0].text = email
+        fields[1].text = password
+
+        // "Sign In" appears twice: the already-selected tab label (no-op if tapped) and the real
+        // submit button below the fields. Both report clickable=false at the TextView leaf
+        // UiAutomator sees (Compose exposes the real click target on a merged parent node this
+        // tree doesn't surface separately) — disambiguate by position; the submit button is the
+        // bottom-most match.
+        val candidates = device.wait(Until.findObjects(By.text("Sign In")), 10_000)
+        check(candidates != null && candidates.isNotEmpty()) { "Could not find any \"Sign In\" node" }
+        candidates.maxByOrNull { it.visibleBounds.top }!!.click()
+    }
+
+    /**
+     * Polls for [targetText] to appear, for up to [timeoutMs], dismissing the
+     * POST_NOTIFICATIONS system permission dialog (a different package,
+     * com.google.android.permissioncontroller, not com.dayflow.app) if it appears in the
+     * meantime — its timing relative to whatever triggered it isn't fixed, so a one-shot check
+     * before this loop can miss it.
+     *
+     * The schedule screen auto-scrolls to "now" on open and renders a 48-slot LazyColumn, which
+     * only composes items near the current scroll position — an off-screen slot simply isn't in
+     * the accessibility tree at all, not just visually hidden. A seeded slot placed near "now"
+     * (as every seed script in this harness now deliberately does, after an earlier design using
+     * fixed clock times like 00:00/23:00 turned out to need unreliable deep scrolling just to
+     * become visible) will usually be found in the no-scroll phase below; the scroll-and-search
+     * phase exists as a fallback for anything further away. Returns true if [targetText] was seen
+     * either way.
+     */
+    private const val TAG = "QaHarness"
+
+    fun pollUntilVisible(device: UiDevice, targetText: String, timeoutMs: Long = 30_000): Boolean {
+        Log.d(TAG, "pollUntilVisible: looking for '$targetText'")
+        val noScrollDeadline = System.currentTimeMillis() + minOf(timeoutMs, 8_000)
+        while (System.currentTimeMillis() < noScrollDeadline) {
+            if (device.hasObject(By.textContains(targetText))) {
+                Log.d(TAG, "pollUntilVisible: found '$targetText' during no-scroll phase")
+                return true
+            }
+            device.findObject(By.text("Allow"))?.click()
+            Thread.sleep(400)
+        }
+        Log.d(TAG, "pollUntilVisible: no-scroll phase exhausted for '$targetText'")
+
+        // A first attempt at this used raw full-screen swipe() coordinates, which is too blunt:
+        // on a screen with a bottom nav bar and other chrome, enough repeated full-screen swipes
+        // ended up interacting with something other than the slot list (observed landing on an
+        // unrelated settings-looking screen). UiObject2.scroll() on the specific scrollable node
+        // only acts within that node's own bounds, and its return value tells you when you've
+        // hit the end — no guessing a swipe count.
+        // The screen also has a horizontal day-selector row, which is scrollable too — picking
+        // the tallest scrollable node is a simple, reliable way to get the main vertical slot
+        // list instead (the day-selector is a short horizontal strip; the slot list spans most
+        // of the screen height).
+        fun mainScrollable(): UiObject2? =
+            device.findObjects(By.scrollable(true)).maxByOrNull { it.visibleBounds.height() }
+
+        // The schedule screen can briefly show a loading state (a ProgressBar was observed in
+        // the tree at this point once) during which the slot list isn't composed yet, so a
+        // single immediate check for a scrollable node can false-negative. Retry briefly rather
+        // than give up on the first miss.
+        val scrollableDeadline = System.currentTimeMillis() + 15_000
+        while (mainScrollable() == null && System.currentTimeMillis() < scrollableDeadline) {
+            Thread.sleep(300)
+        }
+        val found = mainScrollable()
+        Log.d(TAG, "pollUntilVisible: mainScrollable=${found?.visibleBounds}, all scrollables=${device.findObjects(By.scrollable(true)).map { it.visibleBounds }}")
+        if (found == null) return device.hasObject(By.textContains(targetText))
+
+        // UiObject2.scroll()'s own return value (whether it believes it can scroll further) was
+        // observed to report false after a single step on this Compose LazyColumn even though
+        // the list visibly has much more content in that direction — a known class of mismatch
+        // between UiAutomator's classic View-based "did the scroll do anything" heuristic and
+        // Compose's semantics-based scrolling. Don't trust that signal: just make a generous,
+        // fixed number of scroll attempts in each direction, checking after every one, rather
+        // than stopping the moment the API claims it's reached an end.
+        fun scanDirection(direction: Direction): Boolean {
+            if (device.hasObject(By.textContains(targetText))) return true
+            repeat(25) { step ->
+                mainScrollable()?.scroll(direction, 0.8f)
+                if (device.hasObject(By.textContains(targetText))) {
+                    Log.d(TAG, "pollUntilVisible: found '$targetText' scanning $direction after ${step + 1} step(s)")
+                    Thread.sleep(1500) // let the fling/recomposition fully settle before a caller interacts with it
+                    return true
+                }
+            }
+            Log.d(TAG, "pollUntilVisible: scanning $direction exhausted 25 steps, not found")
+            return false
+        }
+
+        return scanDirection(Direction.UP) || scanDirection(Direction.DOWN)
+    }
+
+    /**
+     * Clicks the first node containing [text], retrying the find+click on either a
+     * StaleObjectException (the list was still settling — fling/recomposition — between
+     * confirming the text is present and the click actually executing) or a transient "not
+     * found" (observed right after a programmatic scroll search succeeded: ongoing fling
+     * momentum from the search's own last scroll() call can carry the target back out of the
+     * composed range before the click attempt's own find completes).
+     *
+     * A first version of this only caught StaleObjectException — "not found" fell through the
+     * one-shot `?: throw` with no retry at all, silently defeating maxAttempts for exactly the
+     * failure mode this was meant to guard against. Catching broadly and retrying both is the fix.
+     */
+    fun clickTextContains(device: UiDevice, text: String, maxAttempts: Int = 10) {
+        var lastError: Throwable? = null
+        repeat(maxAttempts) { attempt ->
+            try {
+                device.waitForIdle(2_000)
+                val node = device.wait(Until.findObject(By.textContains(text)), 5_000)
+                    ?: throw IllegalStateException("No node containing \"$text\" found")
+                node.click()
+                return
+            } catch (e: Exception) {
+                lastError = e
+                Log.d(TAG, "clickTextContains: attempt ${attempt + 1} failed for \"$text\" (${e.javaClass.simpleName}: ${e.message}), retrying")
+                Thread.sleep(500)
+            }
+        }
+        throw lastError ?: IllegalStateException("Could not click \"$text\"")
+    }
+
+    /**
+     * Finds the EditText-equivalent node immediately below a text label, since Compose doesn't
+     * expose an association between an OutlinedTextField's label and its input node that
+     * UiAutomator can query directly, and resource-ids aren't set anywhere in this app. Picks the
+     * EditText whose top bound is the smallest positive distance below the label's bottom bound.
+     */
+    fun findInputFieldBelowLabel(device: UiDevice, labelText: String): UiObject2? {
+        val label = device.findObject(By.text(labelText)) ?: return null
+        val fields = device.findObjects(By.clazz("android.widget.EditText"))
+        return fields
+            .filter { it.visibleBounds.top >= label.visibleBounds.bottom }
+            .minByOrNull { it.visibleBounds.top - label.visibleBounds.bottom }
+    }
+}
