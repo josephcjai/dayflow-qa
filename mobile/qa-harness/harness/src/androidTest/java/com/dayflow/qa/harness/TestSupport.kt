@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -74,9 +75,26 @@ object TestSupport {
         // UiAutomator sees (Compose exposes the real click target on a merged parent node this
         // tree doesn't surface separately) — disambiguate by position; the submit button is the
         // bottom-most match.
-        val candidates = device.wait(Until.findObjects(By.text("Sign In")), 10_000)
-        check(candidates != null && candidates.isNotEmpty()) { "Could not find any \"Sign In\" node" }
-        candidates.maxByOrNull { it.visibleBounds.top }!!.click()
+        //
+        // Observed once calling submitLogin a second time right after a failed-login error
+        // banner appeared (AccountSecurityTest's re-login check): a StaleObjectException from
+        // visibleBounds inside maxByOrNull — the banner's own recomposition can invalidate a
+        // just-fetched candidate before its bounds are read. Re-fetching the candidate list on
+        // that specific exception (not swallowing anything else) covers it.
+        var lastError: Throwable? = null
+        repeat(10) {
+            try {
+                val candidates = device.wait(Until.findObjects(By.text("Sign In")), 10_000)
+                check(candidates != null && candidates.isNotEmpty()) { "Could not find any \"Sign In\" node" }
+                candidates.maxByOrNull { it.visibleBounds.top }!!.click()
+                return
+            } catch (e: StaleObjectException) {
+                lastError = e
+                Log.d(TAG, "submitLogin: stale \"Sign In\" candidate, retrying")
+                Thread.sleep(300)
+            }
+        }
+        throw lastError ?: IllegalStateException("Could not click \"Sign In\"")
     }
 
     /**
@@ -247,6 +265,119 @@ object TestSupport {
             }
         }
         throw lastError ?: IllegalStateException("Could not click \"$text\"")
+    }
+
+    /**
+     * Clicks the node whose content-description (not its text) contains [desc] — needed for
+     * icon-only controls like MainActivity's Settings gear, which carries no visible text at all
+     * (`Icon(..., contentDescription = "Settings")`). `By.text`/`textContains` only ever match
+     * `AccessibilityNodeInfo.getText()`; content-description is a separate field Compose's
+     * `Icon` sets instead. Same broad retry shape as [clickTextContains] and for the same
+     * reasons.
+     */
+    fun clickDescContains(device: UiDevice, desc: String, maxAttempts: Int = 30) {
+        var lastError: Throwable? = null
+        repeat(maxAttempts) { attempt ->
+            try {
+                device.findObject(By.text("Allow"))?.click()
+                device.waitForIdle(2_000)
+                val node = device.wait(Until.findObject(By.descContains(desc)), 5_000)
+                    ?: throw IllegalStateException("No node with content-description containing \"$desc\" found")
+                node.click()
+                return
+            } catch (e: Exception) {
+                lastError = e
+                Log.d(TAG, "clickDescContains: attempt ${attempt + 1} failed for \"$desc\" (${e.javaClass.simpleName}: ${e.message}), retrying")
+                Thread.sleep(500)
+            }
+        }
+        throw lastError ?: IllegalStateException("Could not click node with content-description \"$desc\"")
+    }
+
+    /**
+     * Clicks the node whose text EXACTLY equals [text] — [clickTextContains]'s substring match
+     * is wrong for a short button label that also happens to be a substring of its own row's
+     * title or subtitle (e.g. Settings' "Change" button next to a subtitle reading "Change
+     * password for cloud sync authentication", or "Delete" next to a row titled "Delete
+     * Account"); `Until.findObject` can return that non-clickable label instead of the real
+     * button, so the dialog it was supposed to open never does.
+     *
+     * When more than one node has the exact same text — e.g. once a dialog is open, its own
+     * submit button can legitimately share exact text with a label still sitting (covered, but
+     * still in the tree — Compose Dialogs are a separate window on top of, not instead of, the
+     * underlying screen) behind it, as "Delete Account" does for both the settings row's label
+     * and the Delete Account dialog's own submit button — prefers a match UiAutomator itself
+     * reports as `clickable`: a plain `Text()` label (like that row's) never is, while a Material3
+     * `Button { Text(...) }` merges its semantics so the matched node reports `clickable=true`.
+     * Falls back to the bottom-most match (the same heuristic [submitLogin] uses for "Sign In")
+     * only if nothing reports clickable — some of this app's own custom tab/button rows don't
+     * merge semantics the same way and report every candidate as clickable=false.
+     */
+    fun clickExactText(device: UiDevice, text: String, maxAttempts: Int = 30) {
+        var lastError: Throwable? = null
+        repeat(maxAttempts) { attempt ->
+            try {
+                device.findObject(By.text("Allow"))?.click()
+                device.waitForIdle(2_000)
+                val candidates = device.wait(Until.findObjects(By.text(text)), 5_000)
+                    ?: throw IllegalStateException("No node with exact text \"$text\" found")
+                check(candidates.isNotEmpty()) { "No node with exact text \"$text\" found" }
+                val target = candidates.firstOrNull { it.isClickable }
+                    ?: candidates.maxByOrNull { it.visibleBounds.top }!!
+                target.click()
+                return
+            } catch (e: Exception) {
+                lastError = e
+                Log.d(TAG, "clickExactText: attempt ${attempt + 1} failed for \"$text\" (${e.javaClass.simpleName}: ${e.message}), retrying")
+                Thread.sleep(500)
+            }
+        }
+        throw lastError ?: IllegalStateException("Could not click exact text \"$text\"")
+    }
+
+    /**
+     * Scrolls the tallest scrollable node on screen (same "pick the tallest, to dodge an
+     * unrelated horizontal strip" heuristic as [pollUntilVisible]'s own scan) until [targetText]
+     * appears, up to [maxSteps] steps per direction. SettingsBottomSheet uses a plain
+     * `Modifier.verticalScroll` Column, not a LazyColumn, so unlike the schedule screen's slot
+     * list, every child is already composed and in the tree regardless of scroll position — but a
+     * node outside the visible viewport still can't be clicked, so this brings it on-screen first.
+     */
+    fun scrollUntilVisible(device: UiDevice, targetText: String, maxSteps: Int = 25): Boolean {
+        if (device.hasObject(By.textContains(targetText))) return true
+        fun tallestScrollable(): UiObject2? =
+            device.findObjects(By.scrollable(true)).maxByOrNull { it.visibleBounds.height() }
+
+        fun scanDirection(direction: Direction): Boolean {
+            repeat(maxSteps) {
+                tallestScrollable()?.scroll(direction, 0.8f)
+                if (device.hasObject(By.textContains(targetText))) {
+                    Thread.sleep(500) // let the scroll settle before a caller interacts with it
+                    return true
+                }
+            }
+            return false
+        }
+        return scanDirection(Direction.DOWN) || scanDirection(Direction.UP)
+    }
+
+    /**
+     * Finds the Switch-equivalent node sharing a row with a text label — SettingsToggleRow lays
+     * out `Text(title) ... Switch(...)` as a SpaceBetween Row, so the matching switch is whichever
+     * one's vertical center is closest to the label's, not simply "the nearest one" by any other
+     * measure (several toggle rows can be on screen, and composed, at once).
+     *
+     * Compose's Material3 `Switch` does NOT report as `android.widget.Switch` the way a classic
+     * View-based switch would — a UI dump confirmed it surfaces as a plain `android.view.View`
+     * with `checkable="true"`, `clickable="true"`. `By.checkable(true)` is the selector that
+     * actually matches it; the four notification-intelligence toggles plus this one are the only
+     * checkable nodes on this screen, so disambiguating by proximity to the label still works.
+     */
+    fun findSwitchNearLabel(device: UiDevice, labelText: String): UiObject2? {
+        val label = device.findObject(By.textContains(labelText)) ?: return null
+        val labelCenterY = (label.visibleBounds.top + label.visibleBounds.bottom) / 2
+        return device.findObjects(By.checkable(true))
+            .minByOrNull { kotlin.math.abs(((it.visibleBounds.top + it.visibleBounds.bottom) / 2) - labelCenterY) }
     }
 
     /**

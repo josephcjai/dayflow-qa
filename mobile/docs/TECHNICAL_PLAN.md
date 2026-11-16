@@ -350,6 +350,19 @@ validated the same way every phase before it was — 3 consecutive clean runs ag
 and fresh backend seed, full existing regression suite re-confirmed green before moving to the
 next phase, dev environment and host port 443 confirmed unaffected after every single run.
 
+**Status**: Phase 5 done (`AuthCompletionTest.kt`). Phase 6 done (`AccountSecurityTest.kt`) —
+Change Password, Delete Account, and the main-header Logout pill each validated against real
+re-login/deletion checks server-side, not just UI theater. A second finding surfaced here,
+different in kind from Instant Demo Mode's dead code: the **"Biometric App Lock" toggle in
+Settings is reachable and fully functional (flips, persists, shows its own confirmation) but
+doesn't actually gate anything** — `MainActivity.kt`'s biometric re-entry screen is shown solely
+based on `BiometricHelper.isBiometricAvailable()` (device-level screen lock/biometric enrollment),
+never based on this persisted setting. A user can enable it expecting DayFlow to require
+re-authentication and get no enforcement at all. The biometric-lock screen's own "Log Out" button
+is out of scope for the same reason Google Sign-In's real success path is: reaching it needs a
+device-level PIN/biometric this AVD doesn't have configured, independent of and unrelated to the
+app's own toggle.
+
 ## Phase 12 — CI / repeatability (evaluate after Phases 0-11 prove out manually)
 
 Per the lesson already learned on the web side (`docs/TECHNICAL_PLAN.md` Phase 0 note: a prior CI workflow here failed 13/13 times for account/billing reasons unrelated to actual test content, and was removed rather than leave a misleading red X) — **do not** stand up mobile CI automation speculatively. Once Phases 0-11 are proven reliable when run by hand, evaluate whether a CI runner can actually host an Android emulator (nested virtualization support varies a lot by runner) before investing in automating it. If it can't, document the manual run procedure clearly and move on, the same way web QA did.
