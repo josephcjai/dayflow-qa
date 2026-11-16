@@ -302,9 +302,63 @@ suite touches at all.
 - A small, deliberately narrow suite that builds the `release` variant (QA-owned throwaway keystore, per `GROUND_RULES.md` rule 7) and runs **read-only only** checks against real production: login with a QA-owned test account, fetch schedule/habits/todos, confirm no write-path test ever executes against this variant.
 - **Done when**: the release-build smoke suite runs green against real `dayflowlive.com` with a QA test account, and a code review of the suite confirms there is no mutating call anywhere in it (this should be enforced structurally, e.g. by the suite only wiring in read-only repository methods, not just by convention).
 
-## Phase 5 — CI / repeatability (evaluate after Phase 0-4 prove out manually)
+## Phases 5-11 — Closing the functional coverage gap
 
-Per the lesson already learned on the web side (`docs/TECHNICAL_PLAN.md` Phase 0 note: a prior CI workflow here failed 13/13 times for account/billing reasons unrelated to actual test content, and was removed rather than leave a misleading red X) — **do not** stand up mobile CI automation speculatively. Once Phases 0-4 are proven reliable when run by hand, evaluate whether a CI runner can actually host an Android emulator (nested virtualization support varies a lot by runner) before investing in automating it. If it can't, document the manual run procedure clearly and move on, the same way web QA did.
+Triggered by a direct question (2026-11-16): "do we have adequate QA coverage on the mobile app
+code?" The honest answer was no. An audit of the app's 62 main Kotlin files against both the dev
+team's own unit tests and this suite's instrumented tests found real gaps: 3 of 8 domain use cases
+(`GetWeekScheduleUseCase`, `LogHabitUseCase`, `ToggleTodoUseCase`) and 5 of 7 repositories
+(`AuthRepository`, `CategoryRepository`, `HabitRepository`, `TemplateRepository`,
+`TodoRepository`) with zero test coverage anywhere; all 5 ViewModels with zero unit test coverage;
+and entire screens — Registration, Forgot Password, all of Settings, Day Templates, multi-slot
+bulk actions, the Notes/Markdown scratchpad — never opened by an automated test at all.
+
+"Complete coverage" splits into two things with different owners: **functional coverage** (every
+screen and major user action has at least one black-box test) is fully achievable by QA alone with
+the existing toolchain, and is what Phases 5-11 below deliver. A literal line/branch coverage
+*percentage* would require enabling JaCoCo on the dev team's own debug build — editing their
+`build.gradle.kts`, which `GROUND_RULES.md` rule 1 forbids outright — so that stays an optional
+future ask to the dev team, not something QA does unilaterally.
+
+One finding surfaced during the audit, reported to the dev team rather than built as a test:
+**Instant Demo Mode has no UI entry point.** `AuthViewModel.enterDemoMode()` and its full backing
+logic (local sandbox seeding, `isDemoMode` plumbing through every repository) are implemented, but
+nothing in `AuthScreen.kt` ever calls it — confirmed by a repo-wide search. Dead code from a real
+user's perspective; no test can exercise a button that doesn't exist.
+
+- **Phase 5 — Auth completion**: Registration, Forgot Password, Google Sign-In's graceful-failure
+  path only (no live Google credential available in this environment, same category of limit as
+  Phase 4's real-production dependency).
+- **Phase 6 — Account & security**: Change Password, Delete Account (its own phase, not folded
+  into Settings generally, because it's destructive — same reasoning the web QA track already
+  applies to account deletion there), Logout (both entry points).
+- **Phase 7 — Settings: categories, theme, notifications, formatting**: the lower-stakes bulk of
+  `SettingsBottomSheet.kt` — custom category create/delete, all 4 themes, the 4
+  notification-intelligence toggles, 12h/24h + timeline-window formatting, the daily points goal.
+- **Phase 8 — Backup & restore**: its own phase, not folded into Phase 7, because "wipe existing
+  data before restore" is explicitly destructive and deserves the same deliberate attention as
+  Phase 6.
+- **Phase 9 — Day Templates**: capture, apply (confirming the Least Priority Rule holds through
+  the real UI, not just the dev team's own isolated use-case unit test), edit, delete a blueprint.
+- **Phase 10 — Multi-slot bulk actions**: selection mode, bulk Done/Category/Clear, Copy/Paste —
+  confirming the real UI wiring on top of logic `BulkSlotActionsTest`/`CopyPasteSlotActionsTest`
+  already prove in isolation.
+- **Phase 11 — Notes/Markdown scratchpad**: edit, Preview toggle, Save, multi-sheet management.
+
+**Done when**: every flow listed above has at least one passing cross-app-instrumented test,
+validated the same way every phase before it was — 3 consecutive clean runs against a fresh AVD
+and fresh backend seed, full existing regression suite re-confirmed green before moving to the
+next phase, dev environment and host port 443 confirmed unaffected after every single run.
+
+## Phase 12 — CI / repeatability (evaluate after Phases 0-11 prove out manually)
+
+Per the lesson already learned on the web side (`docs/TECHNICAL_PLAN.md` Phase 0 note: a prior CI workflow here failed 13/13 times for account/billing reasons unrelated to actual test content, and was removed rather than leave a misleading red X) — **do not** stand up mobile CI automation speculatively. Once Phases 0-11 are proven reliable when run by hand, evaluate whether a CI runner can actually host an Android emulator (nested virtualization support varies a lot by runner) before investing in automating it. If it can't, document the manual run procedure clearly and move on, the same way web QA did.
+
+By the end of Phase 11 there will be roughly 13 separate `run-*-test.sh` scripts — re-running them
+one at a time by hand (the way the most recent full-regression round did it) stops being practical
+at that count, so a `scripts/run-all-mobile-tests.sh` chaining all of them against one AVD boot
+(mirroring how `npm run test:api` already chains the web suite's batches) is added alongside this
+phase, independent of whether CI itself ends up viable.
 
 ## Open questions resolved in Phase 0
 

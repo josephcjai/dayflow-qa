@@ -2,6 +2,7 @@ package com.dayflow.qa.harness
 
 import android.content.Context
 import android.content.Intent
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -25,12 +26,33 @@ object TestSupport {
         InstrumentationRegistry.getArguments().getString(name)
             ?: throw IllegalStateException("Missing instrumentation argument: $name")
 
+    /**
+     * Clears com.dayflow.app's data (same effect as the run scripts' own `adb shell pm clear`,
+     * callable from inside a test). Needed by any test file with more than one @Test method that
+     * reaches the logged-in state — JUnit's default method order isn't declaration order, and
+     * `am instrument` runs every matching @Test in one process without a `pm clear` between them,
+     * so without this, a test that logs in can leave a session token behind that makes a
+     * *different* test (expecting the logged-out Auth screen) land on the main shell instead.
+     * `executeShellCommand` returns before the command necessarily finishes — draining its output
+     * stream is the documented way to block until it actually has.
+     */
+    fun resetAppState() {
+        val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand("pm clear $TARGET_APP_PACKAGE")
+        ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes() }
+    }
+
     fun launchApp(device: UiDevice) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         context.packageManager.getLaunchIntentForPackage(TARGET_APP_PACKAGE)!!
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .let(context::startActivity)
-        check(device.wait(Until.hasObject(By.pkg(TARGET_APP_PACKAGE).depth(0)), 45_000)) {
+        // 45s was enough for every Phase 0-3 test, none of which launch right after a pm clear.
+        // Phase 5's resetAppState()-then-launchApp pattern hit a real, logcat-confirmed first
+        // launch of "Displayed com.dayflow.app/.presentation.MainActivity for user 0: +52s854ms"
+        // — a fresh DB/DI cold start after data is cleared is genuinely slower than a normal
+        // launch, not a flake. 90s covers that with margin.
+        check(device.wait(Until.hasObject(By.pkg(TARGET_APP_PACKAGE).depth(0)), 90_000)) {
             "App did not come to the foreground"
         }
     }
@@ -55,6 +77,33 @@ object TestSupport {
         val candidates = device.wait(Until.findObjects(By.text("Sign In")), 10_000)
         check(candidates != null && candidates.isNotEmpty()) { "Could not find any \"Sign In\" node" }
         candidates.maxByOrNull { it.visibleBounds.top }!!.click()
+    }
+
+    /**
+     * Switches to the "Register" tab and submits it. Unlike [submitLogin], the submit button's
+     * text ("Create Account") is unique on screen here — the tab label itself reads "Register",
+     * not "Create Account" — so no position-based disambiguation is needed the way Sign In's
+     * button required.
+     */
+    fun submitRegistration(device: UiDevice, displayName: String, email: String, password: String) {
+        clickTextContains(device, "Register")
+        // Until.findObjects resolves as soon as it sees ANY match, not a stable count — right
+        // after the tab switch, that can be the Sign In tab's 2 leftover fields mid-crossfade,
+        // before the Register tab's 3rd (Display Name) field has composed. Poll for the full
+        // count instead of trusting the first non-empty result.
+        val deadline = System.currentTimeMillis() + 15_000
+        var fields = device.findObjects(By.clazz("android.widget.EditText"))
+        while (fields.size < 3 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(300)
+            fields = device.findObjects(By.clazz("android.widget.EditText"))
+        }
+        check(fields.size >= 3) {
+            "Expected 3 input fields (Display Name, Email, Password) on the Register tab, found ${fields.size}"
+        }
+        fields[0].text = displayName
+        fields[1].text = email
+        fields[2].text = password
+        clickTextContains(device, "Create Account")
     }
 
     /**
