@@ -506,10 +506,60 @@ object TestSupport {
     }
 
     /**
+     * Clicks the node whose text contains [text] that sits closest (by vertical center) to a text
+     * label containing [labelText] — needed when more than one row/card shares identically-worded
+     * action buttons (e.g. every Day Template card has its own "Edit" and "Apply Blueprint"
+     * buttons), so [clickTextContains]'s plain first-match semantics could click the wrong card's
+     * button entirely. Same proximity heuristic as [clickDescNearLabel]/[findSwitchNearLabel].
+     */
+    fun clickTextNearLabel(device: UiDevice, text: String, labelText: String, maxAttempts: Int = 30) {
+        var lastError: Throwable? = null
+        repeat(maxAttempts) { attempt ->
+            try {
+                device.findObject(By.text("Allow"))?.click()
+                device.waitForIdle(2_000)
+                val label = device.wait(Until.findObject(By.textContains(labelText)), 5_000)
+                    ?: throw IllegalStateException("No label containing \"$labelText\" found")
+                val labelCenterY = (label.visibleBounds.top + label.visibleBounds.bottom) / 2
+                val candidates = device.findObjects(By.textContains(text))
+                check(candidates.isNotEmpty()) { "No node with text containing \"$text\" found" }
+                candidates.minByOrNull {
+                    kotlin.math.abs(((it.visibleBounds.top + it.visibleBounds.bottom) / 2) - labelCenterY)
+                }!!.click()
+                return
+            } catch (e: Exception) {
+                lastError = e
+                Log.d(TAG, "clickTextNearLabel: attempt ${attempt + 1} failed for text=\"$text\" near \"$labelText\" (${e.javaClass.simpleName}: ${e.message}), retrying")
+                Thread.sleep(500)
+            }
+        }
+        throw lastError ?: IllegalStateException("Could not click text \"$text\" near \"$labelText\"")
+    }
+
+    /**
      * Finds the EditText-equivalent node immediately below a text label, since Compose doesn't
      * expose an association between an OutlinedTextField's label and its input node that
      * UiAutomator can query directly, and resource-ids aren't set anywhere in this app. Picks the
      * EditText whose top bound is the smallest positive distance below the label's bottom bound.
+     *
+     * Known limitation, found via a logcat dump (Phase 9): this assumes the label sits clearly
+     * above the field, which held for every field this harness had filled before — all started
+     * blank. A field that starts PRE-FILLED with a non-blank default has its Material3 label
+     * already floated onto the border from the very first render, which can push the field's own
+     * top bound above the label's bottom bound and fail the `top >= label.bottom` filter entirely
+     * — silently falling through to whichever *other* field happens to satisfy it instead (e.g.
+     * one further down the screen), not a null/crash. A caller filling a pre-filled field should
+     * not assume this helper found the right one without checking what actually got submitted;
+     * [DayTemplatesTest.kt]'s `captureTodayAsBlueprint` hit exactly this and works around it by
+     * picking the dialog's topmost EditText directly instead.
+     *
+     * A related but opposite failure (also found via a logcat dump, same phase): a field that
+     * starts BLANK and uses Compose's `label` parameter (rather than a separate heading Text +
+     * `placeholder`, which is what every field this helper correctly found uses) can render its
+     * label NESTED INSIDE the EditText node itself as a child, not as a separate sibling above
+     * it — making the label's own bounds fall within the field's bounds, which also fails the
+     * `top >= label.bottom` filter, just from the other direction. [findBlankInputField] is the
+     * more robust choice for that case.
      */
     fun findInputFieldBelowLabel(device: UiDevice, labelText: String): UiObject2? {
         val label = device.findObject(By.text(labelText)) ?: return null
@@ -518,6 +568,15 @@ object TestSupport {
             .filter { it.visibleBounds.top >= label.visibleBounds.bottom }
             .minByOrNull { it.visibleBounds.top - label.visibleBounds.bottom }
     }
+
+    /**
+     * Finds the one EditText, among however many are currently on screen, whose own text is
+     * currently blank — a robust alternative to [findInputFieldBelowLabel] for a `label`-based
+     * field expected to be the only blank one present (see that function's own doc for why a
+     * blank, `label`-based field can defeat the proximity heuristic in either direction).
+     */
+    fun findBlankInputField(device: UiDevice): UiObject2? =
+        device.findObjects(By.clazz("android.widget.EditText")).firstOrNull { it.text.isNullOrEmpty() }
 
     /**
      * Writes [text] to the system clipboard directly, bypassing the UI entirely — lets a restore

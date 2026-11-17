@@ -426,6 +426,38 @@ actually left `com.dayflow.app` — never a retry loop — which proved stable a
 clean runs after two prior attempts (a 10s timeout, then a 30s timeout with 3s-spaced presses)
 still intermittently failed the same way.
 
+Phase 9 done (`DayTemplatesTest.kt`) — capture today's schedule as a blueprint, apply a blueprint
+back to a day with one slot already planned (confirming `ApplyTemplateUseCase`'s Least Priority
+Rule — fill only empty slots, strictly preserve anything already planned — actually holds through
+the real UI, not just the dev team's own isolated use-case unit test), edit a blueprint (adding a
+slot), and delete a non-default one, exercising `TemplateRepository` (previously zero coverage).
+Every test stays anchored to the live "current" slot (the row showing "+ Log current task",
+unique on screen at any moment) rather than a guessed clock time, for the Least Priority Rule test
+specifically pairing that with whatever empty slot `EditDayTemplateDialog`'s own time picker
+happens to default to for the second, "should get filled in" slot — since `pollUntilVisible` is
+scroll-aware for the Schedule screen's own list, there was no need to compute or care which exact
+time that lands on, only that the resulting task's own distinctive title text shows up.
+
+`TaskEditorBottomSheet` and `ApplyTemplateBottomSheet` are both `ModalBottomSheet`s too, so every
+scroll of their own content follows the same DOWN-first discipline Phase 7 established for the
+Settings sheet (`scrollUntilVisible`'s default), and checks made while either is still open use
+that instead of the generic `pollUntilVisible` (which always scans UP first and risks dismissing
+them the same way).
+
+Two real, logcat-confirmed bugs in the shared `findInputFieldBelowLabel` helper itself (not the
+app) were found and fixed this phase — both only on fields using Compose's `label` parameter
+(every field this harness had filled before used a separate heading `Text` + `placeholder`
+instead, which doesn't have either problem): a field that starts **pre-filled** floats its label
+onto the border from the very first render, which can push the field's own top bound above the
+label's bottom and make the helper fall through silently to the next field down (confirmed when
+`SaveDayTemplateDialog`'s "Blueprint Name" field's intended text ended up in "Description"
+instead, worked around locally by picking that dialog's topmost `EditText` directly); a field that
+starts **blank** can instead render its label as a child of the `EditText` node itself, failing
+the same filter from the other direction and returning no match at all (confirmed via an
+accessibility-tree dump on `EditDayTemplateDialog`'s "Task Title" field). The general-purpose fix,
+now in `TestSupport.kt` as `findBlankInputField`, sidesteps both: pick the one `EditText` whose
+own text is currently blank, when exactly one such field is expected on screen.
+
 ## Phase 12 — CI / repeatability (evaluate after Phases 0-11 prove out manually)
 
 Per the lesson already learned on the web side (`docs/TECHNICAL_PLAN.md` Phase 0 note: a prior CI workflow here failed 13/13 times for account/billing reasons unrelated to actual test content, and was removed rather than leave a misleading red X) — **do not** stand up mobile CI automation speculatively. Once Phases 0-11 are proven reliable when run by hand, evaluate whether a CI runner can actually host an Android emulator (nested virtualization support varies a lot by runner) before investing in automating it. If it can't, document the manual run procedure clearly and move on, the same way web QA did.
