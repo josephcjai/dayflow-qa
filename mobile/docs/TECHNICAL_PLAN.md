@@ -363,6 +363,35 @@ is out of scope for the same reason Google Sign-In's real success path is: reach
 device-level PIN/biometric this AVD doesn't have configured, independent of and unrelated to the
 app's own toggle.
 
+Phase 7 done (`SettingsPreferencesTest.kt`) — all 4 theme palettes, the 4 notification-intelligence
+toggles plus the Active Hours Window presets, custom category create/delete, 12h/24h time
+formatting, the Timeline Window presets, and the Daily Points Goal selector, each validated either
+against the Settings sheet's own state or (where the setting's effect is only visible elsewhere)
+against the real downstream screen — time format and timeline window against the Schedule grid's
+actual rendered slot labels, the points goal against the Habits screen's own Daily Discipline Goal
+card — the same "verify the real effect" rigor as Phase 6's re-login checks. A third finding
+surfaced here: of the 7 pre-seeded default categories (`CategoryItem.DEFAULTS` in
+`DomainModels.kt`), only **"General" is actually locked (`isSystem = true`)** — the other 6 (Work,
+Learning, Health, Household, Family, Travel) are ordinary, fully deletable categories despite being
+defaults, confirmed by proximity-based assertions (not a global count, since multiple identically
+labeled "Delete"/"Protected" icons exist on screen at once) rather than guessed from the UI alone.
+Not necessarily a bug — plausibly intentional, since only one fallback category needs to always
+exist — but worth confirming with the dev team, since nothing in the Settings UI itself distinguishes
+"default" from "locked" for a user deciding whether a category is safe to delete.
+
+Also found and fixed during this phase, in `TestSupport.kt` (shared infrastructure, so every test
+using it benefits): SettingsBottomSheet's `ModalBottomSheet` can be dismissed outright by scrolling
+its content in the Direction.UP sense (a swipe-down gesture — the natural dismiss gesture for a
+bottom sheet) even starting from a position with genuine content still above to reveal, confirmed
+via a logged accessibility-tree dump showing the sheet gone (back to the Schedule screen) right
+after a single such scan. `scrollUntilVisible` now defaults to scanning DOWN first and
+`openSettingsAtTop()` (a new helper alongside `openSettings()`) opens the sheet without any
+scrolling at all, so every Settings-sheet caller can reach any section by scrolling DOWN only — the
+one direction empirically confirmed safe, even at a long distance (which separately needed a
+smaller `scrollPercent` and a real settle wait, since a large-velocity swipe on this sheet's long
+`verticalScroll` Column was observed to fling well past where a target was transiently detected,
+before the content fully settled).
+
 ## Phase 12 — CI / repeatability (evaluate after Phases 0-11 prove out manually)
 
 Per the lesson already learned on the web side (`docs/TECHNICAL_PLAN.md` Phase 0 note: a prior CI workflow here failed 13/13 times for account/billing reasons unrelated to actual test content, and was removed rather than leave a misleading red X) — **do not** stand up mobile CI automation speculatively. Once Phases 0-11 are proven reliable when run by hand, evaluate whether a CI runner can actually host an Android emulator (nested virtualization support varies a lot by runner) before investing in automating it. If it can't, document the manual run procedure clearly and move on, the same way web QA did.

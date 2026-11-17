@@ -14,5 +14,11 @@ source ./env.sh
 "$ADB" shell pm list packages | grep -i dayflow
 
 "$ADB" shell am force-stop com.dayflow.app
+# -e class pins this to just the Phase 0 smoke test — without it, am instrument runs every
+# @Test in the harness's androidTest APK, including every later phase's own tests, which fail
+# here for trivial reasons (missing -e qaEmail/qaPassword args only their own dedicated
+# run-*.sh scripts supply) that have nothing to do with this script's actual purpose. Harmless
+# until this harness grew past Phase 0; worth fixing now that it's actually misleading.
 "$ADB" shell am instrument -w -e targetAppPackage com.dayflow.app \
+  -e class com.dayflow.qa.harness.CrossAppLaunchSmokeTest \
   com.dayflow.qa.harness.test/androidx.test.runner.AndroidJUnitRunner

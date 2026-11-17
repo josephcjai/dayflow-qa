@@ -343,22 +343,68 @@ object TestSupport {
      * list, every child is already composed and in the tree regardless of scroll position — but a
      * node outside the visible viewport still can't be clicked, so this brings it on-screen first.
      */
-    fun scrollUntilVisible(device: UiDevice, targetText: String, maxSteps: Int = 25): Boolean {
+    /**
+     * On SettingsBottomSheet specifically, scanning Direction.UP (a swipe-DOWN gesture) was
+     * empirically found to risk dismissing the whole ModalBottomSheet outright, even starting
+     * from a position with genuine content still above to reveal — not just as an "already
+     * maxed out, no-op scroll" edge case. Direction.UP is, after all, the real swipe-to-dismiss
+     * gesture for a bottom sheet; Compose's nested-scroll handoff to the sheet's own
+     * AnchoredDraggableState appears to treat a UiObject2.scroll()-generated fling in that
+     * direction as a dismiss signal regardless of how much the inner content itself still
+     * consumes. Confirmed via a logged accessibility-tree dump showing the Settings sheet gone
+     * (back to the Schedule screen) immediately after a single such scan, on both an
+     * already-at-bottom start position and otherwise.
+     *
+     * The practical fix used throughout SettingsPreferencesTest is to never scroll UP on this
+     * sheet at all: use [openSettingsAtTop] (not [openSettings]) and scroll DOWN (this
+     * function's default [preferDownFirst] = true) from the top for every section. [preferDownFirst]
+     * remains here for callers on OTHER, non-dismissible scrollables (e.g. the Schedule screen's
+     * LazyColumn) where trying the direction closer to a known target first is just a speed
+     * optimization with no such risk.
+     */
+    fun scrollUntilVisible(
+        device: UiDevice,
+        targetText: String,
+        maxSteps: Int = 25,
+        preferDownFirst: Boolean = true,
+        scrollPercent: Float = 0.8f
+    ): Boolean {
         if (device.hasObject(By.textContains(targetText))) return true
         fun tallestScrollable(): UiObject2? =
             device.findObjects(By.scrollable(true)).maxByOrNull { it.visibleBounds.height() }
 
         fun scanDirection(direction: Direction): Boolean {
             repeat(maxSteps) {
-                tallestScrollable()?.scroll(direction, 0.8f)
+                tallestScrollable()?.scroll(direction, scrollPercent)
+                // Without this, back-to-back scroll() calls can fire while the previous one's
+                // fling/recomposition is still settling — observed on SettingsBottomSheet's long
+                // verticalScroll Column as scans that silently cover far less real distance than
+                // maxSteps implies, failing to reach a target several sections away even though
+                // nothing was wrong with the direction or the target text itself.
+                Thread.sleep(200)
                 if (device.hasObject(By.textContains(targetText))) {
-                    Thread.sleep(500) // let the scroll settle before a caller interacts with it
-                    return true
+                    // Confirmed via a logged accessibility-tree dump: a 0.8-scrollPercent swipe's
+                    // fling can carry on well past this check, landing several more sections
+                    // further down even after an additional 1.5s sleep — this check can catch the
+                    // target only MID-FLIGHT, not at a settled position. A caller whose target
+                    // keeps drifting out of reach this way should retry with a smaller
+                    // [scrollPercent] (smaller swipe = less fling velocity = settles sooner,
+                    // without overshooting) rather than relying on a longer sleep here, since the
+                    // content keeps moving on its own regardless of how long this waits — and
+                    // scrolling back UP to correct an overshoot isn't a safe option on a
+                    // dismissible ModalBottomSheet (see this function's own class-level risk
+                    // noted where SettingsBottomSheet calls this).
+                    Thread.sleep(800)
+                    if (device.hasObject(By.textContains(targetText))) return true
                 }
             }
             return false
         }
-        return scanDirection(Direction.DOWN) || scanDirection(Direction.UP)
+        return if (preferDownFirst) {
+            scanDirection(Direction.DOWN) || scanDirection(Direction.UP)
+        } else {
+            scanDirection(Direction.UP) || scanDirection(Direction.DOWN)
+        }
     }
 
     /**
@@ -378,6 +424,83 @@ object TestSupport {
         val labelCenterY = (label.visibleBounds.top + label.visibleBounds.bottom) / 2
         return device.findObjects(By.checkable(true))
             .minByOrNull { kotlin.math.abs(((it.visibleBounds.top + it.visibleBounds.bottom) / 2) - labelCenterY) }
+    }
+
+    /**
+     * Registers a brand-new disposable account and confirms it lands on the main app shell —
+     * the same three-step sequence Phase 6's AccountSecurityTest established inline, promoted
+     * here once a second test file (Phase 7's SettingsPreferencesTest) needed the identical
+     * sequence rather than duplicating it.
+     */
+    fun registerAndLandOnMainShell(device: UiDevice, displayName: String, email: String, password: String) {
+        launchApp(device)
+        submitRegistration(device, displayName, email, password)
+        check(pollUntilVisible(device, "Schedule")) {
+            "Expected registration to log straight into the main app shell"
+        }
+        dismissNotificationPermissionIfPresent(device)
+    }
+
+    /**
+     * Opens the Settings sheet (via its icon-only gear button) and scrolls down to a section
+     * near its bottom, confirming the sheet actually opened rather than just that the tap
+     * registered.
+     */
+    fun openSettings(device: UiDevice) {
+        clickDescContains(device, "Settings")
+        check(
+            device.wait(Until.hasObject(By.textContains("Account & App Security")), 8_000)
+                .let { it || scrollUntilVisible(device, "Account & App Security") }
+        ) { "Expected the Settings sheet to open and scroll down to its Account & App Security section" }
+    }
+
+    /**
+     * Opens the Settings sheet and confirms it opened WITHOUT scrolling at all — leaving the
+     * sheet at its freshly-opened top position, scroll offset 0. Callers that need a section
+     * below the top should scroll DOWN (the default, safe direction for [scrollUntilVisible])
+     * from here, rather than calling [openSettings] (which scrolls to the bottom) and then
+     * scrolling back UP — see [scrollUntilVisible]'s own doc for why that specific direction, on
+     * this specific ModalBottomSheet, was empirically found to dismiss the sheet outright.
+     * "DayFlow Settings" is the sheet's header, the very first item in its Column, so it's always
+     * in the initial viewport with no scrolling needed.
+     */
+    fun openSettingsAtTop(device: UiDevice) {
+        clickDescContains(device, "Settings")
+        check(device.wait(Until.hasObject(By.textContains("DayFlow Settings")), 8_000)) {
+            "Expected the Settings sheet to open"
+        }
+    }
+
+    /**
+     * Clicks the node whose content-description contains [desc] that sits closest (by vertical
+     * center) to a text label containing [labelText] — needed when more than one row's
+     * matching-desc icon can exist on screen at once (e.g. every deletable category row's own
+     * trash icon shares the identical "Delete" content-description), so [clickDescContains]'s
+     * plain first-match semantics could click the wrong row's icon entirely. Same proximity
+     * heuristic as [findSwitchNearLabel].
+     */
+    fun clickDescNearLabel(device: UiDevice, desc: String, labelText: String, maxAttempts: Int = 30) {
+        var lastError: Throwable? = null
+        repeat(maxAttempts) { attempt ->
+            try {
+                device.findObject(By.text("Allow"))?.click()
+                device.waitForIdle(2_000)
+                val label = device.wait(Until.findObject(By.textContains(labelText)), 5_000)
+                    ?: throw IllegalStateException("No label containing \"$labelText\" found")
+                val labelCenterY = (label.visibleBounds.top + label.visibleBounds.bottom) / 2
+                val candidates = device.findObjects(By.descContains(desc))
+                check(candidates.isNotEmpty()) { "No node with content-description containing \"$desc\" found" }
+                candidates.minByOrNull {
+                    kotlin.math.abs(((it.visibleBounds.top + it.visibleBounds.bottom) / 2) - labelCenterY)
+                }!!.click()
+                return
+            } catch (e: Exception) {
+                lastError = e
+                Log.d(TAG, "clickDescNearLabel: attempt ${attempt + 1} failed for desc=\"$desc\" near \"$labelText\" (${e.javaClass.simpleName}: ${e.message}), retrying")
+                Thread.sleep(500)
+            }
+        }
+        throw lastError ?: IllegalStateException("Could not click desc \"$desc\" near \"$labelText\"")
     }
 
     /**
