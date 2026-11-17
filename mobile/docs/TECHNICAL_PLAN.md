@@ -392,6 +392,40 @@ smaller `scrollPercent` and a real settle wait, since a large-velocity swipe on 
 `verticalScroll` Column was observed to fling well past where a target was transiently detected,
 before the content fully settled).
 
+Phase 8 done (`BackupRestoreTest.kt`) — Export (confirming the "Backup Export Ready" confirmation
+with its character-count message), restore from a known-good JSON payload merged alongside
+existing local data, and the destructive wipe-then-restore path specifically, exercising
+`BackupRepositoryImpl` (previously zero coverage, like every repository this plan has closed so
+far). The restore payload is built directly in the test (matching `exportBackupJson`'s own schema)
+and pushed onto the system clipboard rather than round-tripped through the app's own Export flow —
+restore is a purely local Room operation (`restoreBackupJson` upserts straight into the DAOs, never
+touching the network), so a fresh disposable account's empty local state is all that's needed, and
+driving "Paste from Clipboard" exercises the identical `inspectBackupJson`/`restoreBackupJson` code
+path a real pasted backup would. One distinct todo, created via the Todos tab's own add-todo UI, is
+used as the "existing local data" the plan calls for seeding beforehand, confirming exactly what
+does and doesn't survive each path: a non-wipe restore merges the restored todo alongside the
+pre-existing one; wipe-then-restore removes the pre-existing todo entirely (confirmed via
+`BackupRepositoryImpl.restoreBackupJson`: `wipeExisting` unconditionally clears every todo, habit,
+slot, and note, regardless of whether the restored payload itself contains that data type) while
+the restored todo survives.
+
+The Export flow's own Android share chooser (`Intent.createChooser` on `ACTION_SEND`) turned out to
+be the hard part, and is now shared infrastructure in `TestSupport.kt`
+(`dismissShareChooserAndConfirmExportReady`) for the one test that exercises it directly. Two real,
+logcat-confirmed failure modes were found and fixed in turn, not guessed: pressing Back on a fixed
+timer wasted presses while the chooser's window had no focus yet to receive them (confirmed via
+`InputDispatcher: ... no window has focus ... will wait for 5000ms`, and the chooser's own target
+loading took several real seconds by itself); and even pacing those presses several seconds apart
+wasn't safe, because Android can queue back-equivalent input against a frozen/busy process and
+release several at once the instant it unfreezes — one run's accessibility dump showed the
+foreground window was the device's Home launcher afterward, meaning a single intended dismissal had
+cascaded straight through the chooser, through this confirmation dialog (whose own `Dialog`
+component also closes on Back), through the Settings sheet, and out of the app entirely. The fix
+sends **at most one** Back press, only once `UiDevice.currentPackageName` confirms focus has
+actually left `com.dayflow.app` — never a retry loop — which proved stable across 3 consecutive
+clean runs after two prior attempts (a 10s timeout, then a 30s timeout with 3s-spaced presses)
+still intermittently failed the same way.
+
 ## Phase 12 — CI / repeatability (evaluate after Phases 0-11 prove out manually)
 
 Per the lesson already learned on the web side (`docs/TECHNICAL_PLAN.md` Phase 0 note: a prior CI workflow here failed 13/13 times for account/billing reasons unrelated to actual test content, and was removed rather than leave a misleading red X) — **do not** stand up mobile CI automation speculatively. Once Phases 0-11 are proven reliable when run by hand, evaluate whether a CI runner can actually host an Android emulator (nested virtualization support varies a lot by runner) before investing in automating it. If it can't, document the manual run procedure clearly and move on, the same way web QA did.

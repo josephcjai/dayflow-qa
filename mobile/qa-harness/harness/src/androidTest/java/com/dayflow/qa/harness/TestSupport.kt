@@ -1,5 +1,7 @@
 package com.dayflow.qa.harness
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.ParcelFileDescriptor
@@ -515,5 +517,70 @@ object TestSupport {
         return fields
             .filter { it.visibleBounds.top >= label.visibleBounds.bottom }
             .minByOrNull { it.visibleBounds.top - label.visibleBounds.bottom }
+    }
+
+    /**
+     * Writes [text] to the system clipboard directly, bypassing the UI entirely — lets a restore
+     * test seed a known-good backup JSON payload without first driving the app's own Export flow
+     * (which also launches an Android share chooser, a separate system Activity that's awkward to
+     * drive reliably from here; see [dismissShareChooserAndConfirmExportReady] for the one test
+     * that does exercise that flow directly). Any process may set the primary clip at any time —
+     * only *reading* it back is focus-restricted on modern Android, and that restriction is on the
+     * dev app's own read once it's back in the foreground, not on this write.
+     */
+    fun setClipboardText(text: String) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("qa-harness-backup-payload", text))
+    }
+
+    /**
+     * Dismisses the Export flow's Android share chooser (ACTION_SEND, a separate system Activity
+     * entirely outside com.dayflow.app) and confirms the app's own "Backup Export Ready"
+     * confirmation dialog is visible afterward. That dialog's Compose state is set in the same
+     * coroutine that calls startActivity() on the chooser, before the chooser's own window
+     * necessarily has focus, so it's often already "showing" underneath the chooser the instant
+     * this is called — checked first, so this never presses Back when it's already on the right
+     * screen.
+     *
+     * Sends **at most one** Back press, only once focus has genuinely left com.dayflow.app
+     * ([UiDevice.getCurrentPackageName] confirms it) — never a retry loop that presses on a timer.
+     * Two real failures on this exact flow, both root-caused via logcat, ruled that out:
+     *   1. The chooser's window often isn't focused yet when an early press is sent
+     *      (InputDispatcher logged "no window has focus... will wait for 5000ms" and silently
+     *      dropped it), so a press-every-500ms loop wasted presses during the chooser's own
+     *      multi-second target-loading.
+     *   2. Spacing presses 3s apart still weren't safe: Android can queue back-equivalent input
+     *      events against a frozen/busy process and release several at once the instant it
+     *      unfreezes, so even "paced" client-side presses can land as a burst. One run's UiAutomator
+     *      dump showed the foreground window was literally the device's Home launcher afterward —
+     *      a single intended dismissal had cascaded past the chooser, past this confirmation
+     *      dialog (whose own Dialog(onDismissRequest) also closes on Back), past the Settings
+     *      sheet, and out of the app entirely.
+     * Waiting for currentPackageName to actually change before sending anything, then sending
+     * exactly one press, avoids feeding the queue multiple events in the first place.
+     */
+    fun dismissShareChooserAndConfirmExportReady(device: UiDevice, timeoutMs: Long = 30_000) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        if (device.hasObject(By.textContains("Backup Export Ready"))) return
+
+        while (System.currentTimeMillis() < deadline &&
+            device.currentPackageName == TARGET_APP_PACKAGE &&
+            !device.hasObject(By.textContains("Backup Export Ready"))
+        ) {
+            Thread.sleep(300)
+        }
+        if (device.hasObject(By.textContains("Backup Export Ready"))) return
+
+        check(device.currentPackageName != TARGET_APP_PACKAGE) {
+            "Expected focus to leave com.dayflow.app (the share chooser taking it) before timing out, but it never did"
+        }
+
+        device.pressBack()
+
+        val remaining = (deadline - System.currentTimeMillis()).coerceIn(5_000, timeoutMs)
+        check(device.wait(Until.hasObject(By.textContains("Backup Export Ready")), remaining)) {
+            "Expected the \"Backup Export Ready\" confirmation to appear after a single Back press dismissed the share chooser"
+        }
     }
 }
