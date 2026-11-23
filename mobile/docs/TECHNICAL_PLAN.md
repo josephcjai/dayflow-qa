@@ -518,6 +518,47 @@ its corresponding test resolved all three; this is the same "stay anchored to no
 every self-registering test in this harness already follows, just at the seed-script level for
 these three specific, non-self-registering fixtures.
 
+Phase 11 done (`NotesScratchpadTest.kt`) — the "Notes" sub-tab of `TodosScreen.kt`
+(`TodosViewModel`'s noteSheets/activeSheetId/activeContent state), previously never opened by any
+automated test: editing a note and toggling Edit/Preview, with a real check that Markdown rendering
+actually happened (the heading's `#` prefix genuinely disappears once rendered, not just that the
+raw text survived — `MarkdownRenderer.kt` strips it), the explicit Save button, and switching
+between note sheets confirmed to keep each sheet's own content genuinely distinct, both in-memory
+(switching away and immediately back) and after a real save round-trip.
+
+**Known gap**: adding and deleting a custom note sheet is *not* covered. The sheet tab row (5
+default sheets + "+ Add Sheet") overflows a single screen width and needs horizontal scrolling to
+reach "Sprint Backlog", "Quick Scratchpad", or "Add Sheet" — and every gesture-injection approach
+tried from inside the instrumented test process against this specific `Modifier.horizontalScroll`
+Row (`UiObject2.scroll()`, `UiDevice.swipe()` at several distances and with content-anchored start
+coordinates, a shelled `input swipe` command with its output stream properly drained, and
+`UiObject2.swipe()` on the row object itself) converged on the identical short-of-target scroll
+position, despite two *manual* `adb shell input swipe` gestures — run outside the instrumented
+process, verified by screenshot — reliably scrolling the same row all the way to reveal "+ Add
+Sheet". This points at something about gesture injection from inside this specific instrumented
+process on this one row, not a parameter-tuning problem — flagged as a dev/tooling finding rather
+than a code bug. With the user's explicit sign-off, the test file stays entirely within the three
+sheets already visible without scrolling (Weekly Journal, Daily Journal, Tech & Architecture),
+sufficient to prove sheet-switching keeps content genuinely distinct; the add/delete-custom-sheet
+flow itself remains unverified by automation.
+
+Phase 11's own validation and regression pass hit unusually heavy AVD/host instability this
+session, distinct from anything found in prior phases and worth recording as a session-specific
+observation, not an app-code finding: a severe host-RAM crisis (free memory down to 516MB, worse
+than Phase 10's own 976MB episode) that resurfaced repeatedly until the user freed host memory; a
+genuine boot-timing race where `sys.boot_completed` reported true before `SystemUIService` had
+actually finished initializing (confirmed via logcat: `ActivityManager: Timeout executing service
+... SystemUIService, waited 25534ms`, followed by an ANR) — launching tests immediately after
+`boot_completed` raced that still-initializing service and reliably triggered a SystemUI ANR that
+then blocked every subsequent foreground transition for the rest of that run; and recurring,
+unrelated background-app crashes (`com.google.android.gms.persistent`, `com.google.android.as`,
+`com.google.android.bluetooth`) independent of anything this harness does. Each was resolved with
+an `adb reboot` plus, for the boot-timing race specifically, actively polling
+`dumpsys window | grep mCurrentFocus` for the launcher (not just `sys.boot_completed`) before
+proceeding. All 13 pre-existing regression scripts (`run-smoke-test.sh` through
+`run-bulk-slot-actions-test.sh`) were ultimately reconfirmed clean this pass, including
+`WidgetTest`, which needed 6 attempts across this instability before passing.
+
 ## Phase 12 — CI / repeatability (evaluate after Phases 0-11 prove out manually)
 
 Per the lesson already learned on the web side (`docs/TECHNICAL_PLAN.md` Phase 0 note: a prior CI workflow here failed 13/13 times for account/billing reasons unrelated to actual test content, and was removed rather than leave a misleading red X) — **do not** stand up mobile CI automation speculatively. Once Phases 0-11 are proven reliable when run by hand, evaluate whether a CI runner can actually host an Android emulator (nested virtualization support varies a lot by runner) before investing in automating it. If it can't, document the manual run procedure clearly and move on, the same way web QA did.
