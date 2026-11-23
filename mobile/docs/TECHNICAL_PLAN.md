@@ -458,6 +458,66 @@ accessibility-tree dump on `EditDayTemplateDialog`'s "Task Title" field). The ge
 now in `TestSupport.kt` as `findBlankInputField`, sidesteps both: pick the one `EditText` whose
 own text is currently blank, when exactly one such field is expected on screen.
 
+Phase 10 done (`BulkSlotActionsTest.kt`) — `ScheduleTimelineScreen`'s selection mode and
+`ScheduleViewModel`'s bulk/copy/paste functions, previously exercised only by the dev team's own
+use-case-level unit tests (`BulkSlotActionsTest.kt`/`CopyPasteSlotActionsTest.kt` under
+`app/src/test`), now through the real UI end to end: entering selection mode via the explicit
+"☑ Select" affordance (which auto-selects whichever slot already has a task, confirmed to be
+`enterSelectionMode`'s own deterministic starting point), multi-select by tapping additional
+slots, "Select All" selecting every one of the day's 48 generated slots, bulk Mark Done and bulk
+Category (via `BulkCategoryPickerBottomSheet`) each confirmed to update only the slot that
+actually has a task — not an empty slot swept into the same selection — bulk Clear removing both a
+real task and an empty slot together, and single-slot Copy followed by the per-row "📥 Paste"
+quick-action on a different empty slot (`pasteToSlot`, a distinct code path from the bulk
+selection's own "Paste" button, `bulkPasteToSelectedSlots`).
+
+A genuine test-design bug (not an app bug) surfaced while writing the bulk-clear test: filling
+*two* separate task slots and assuming "☑ Select" would auto-select the one just filled by name
+was wrong — `enterSelectionMode`'s firstKey always resolves to whichever filled slot is
+chronologically *earliest* in the day, which could be either one depending on where the second
+task happened to land relative to "now". Tapping that same task's text again then toggled it
+*off* (dropping the selection to empty, which `toggleSlotSelection` treats as exiting selection
+mode entirely), rather than adding a second slot as intended — surfacing as an inconsistent
+"`<n> selected>` header not visible" failure. Fixed by not depending on which of two named tasks
+gets auto-selected at all: the test now fills one real task plus selects one generic empty slot,
+the same safe pattern already used for the Mark-Done/Category test.
+
+One finding worth flagging to the dev team, confirmed by reading `ScheduleViewModel` and
+`TokenManager` together rather than guessed: `selectAllCurrentDaySlots()` always calls
+`DateTimeUtils.generateDaySlotKeys(date)` with its default `(0, 23)` bounds, while the rendered
+timeline uses whatever window `TokenManager`'s `timelineStartHourFlow`/`timelineEndHourFlow`
+currently hold. Those two happen to agree for every account in this phase's own tests (both
+default to 0/23, 48 slots, for a brand-new account), so it isn't reproduced here — but for any
+account that has narrowed its Timeline Window via Settings (e.g. the "Work (9-18)" preset, ~22
+visible slots), "Select All" would still silently select all 48 generated slots, well beyond what
+the user can actually see on screen.
+
+Also fixed in `BulkSlotActionsTest.kt` itself (test-local, not shared `TestSupport.kt`, since
+nothing else needed it this phase): `parseSelectedCount`'s one-shot read of the "`<n> selected`"
+header text hit a `StaleObjectException` once, right after a tap that both toggles a slot's
+selection and triggers that same header's own recomposition — the same class of race
+`TestSupport.submitLogin` already retries around for its own repeatedly-recomposing target. Now
+retries on that specific exception rather than failing outright.
+
+This phase's own validation runs also surfaced two purely environmental issues, unrelated to any
+test or app code, worth recording since they cost real debugging time before being ruled out:
+sustained heavy load on the long-uptime AVD (observed `/proc/loadavg` climbing past 30, and once
+all the way to 74) traced back to genuine host-RAM exhaustion with active swapping — not just a
+transient spike — eventually tipping `system_server` into an outright crash
+(`pm list packages` failing with "Can't find service: package"); and, separately, a wedged
+`NotificationShade` window stuck holding input focus after the AVD had otherwise recovered, which
+no amount of Back/Home key events could clear. A plain `adb reboot` (not a full AVD
+teardown/recreate) resolved both within about two minutes each time. Three regression scripts
+(`LoginAndSeededDataTest`, `GoldenTimeLockTest`, `WidgetTest`) also failed during this phase's own
+regression pass for an unrelated, ordinary reason: their seed scripts
+(`seed-qa-data.mjs`/`seed-golden-time-lock.mjs`/`seed-widget-test.mjs`) write slot times relative
+to "now" at seeding time, and enough real wall-clock time had passed since they were last run
+(across a new calendar week, in one case) that those slots no longer qualified as
+today's/current/future relative to the live clock. Re-running each seed script immediately before
+its corresponding test resolved all three; this is the same "stay anchored to now" principle
+every self-registering test in this harness already follows, just at the seed-script level for
+these three specific, non-self-registering fixtures.
+
 ## Phase 12 — CI / repeatability (evaluate after Phases 0-11 prove out manually)
 
 Per the lesson already learned on the web side (`docs/TECHNICAL_PLAN.md` Phase 0 note: a prior CI workflow here failed 13/13 times for account/billing reasons unrelated to actual test content, and was removed rather than leave a misleading red X) — **do not** stand up mobile CI automation speculatively. Once Phases 0-11 are proven reliable when run by hand, evaluate whether a CI runner can actually host an Android emulator (nested virtualization support varies a lot by runner) before investing in automating it. If it can't, document the manual run procedure clearly and move on, the same way web QA did.
