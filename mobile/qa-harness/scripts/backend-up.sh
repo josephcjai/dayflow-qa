@@ -43,5 +43,15 @@ for i in $(seq 1 30); do
   sleep 2
 done
 
+# The server image only ships the compiled dist/ output and runs it directly — it never auto-runs
+# schema migrations on startup (confirmed 2026-12-07: a fresh container against an older Postgres
+# volume failed registration outright with `column "email_verified" of relation "users" does not
+# exist` until this was run by hand). `npm run migrate` itself needs `tsx`, stripped from the
+# `--omit=dev` production image, but the already-compiled dist/db/migrate.js runs fine under plain
+# node and the ALTER TABLE ... ADD COLUMN IF NOT EXISTS statements inside are idempotent, so
+# running this every single time (not just after a schema change) is always safe.
+echo "Running schema migrations (idempotent; dist/db/migrate.js uses IF NOT EXISTS throughout)..."
+docker exec dayflow-mobile-qa-api node dist/db/migrate.js
+
 curl -sk -o /dev/null -w "nginx-mobile-tls -> HTTP %{http_code}\n" "https://localhost:${MOBILE_QA_TLS_PORT:-8543}/api/auth/config" || true
 echo "Mobile QA backend stack is up (project: dayflow-mobile-qa)."

@@ -21,7 +21,7 @@ echo "== installing APKs =="
 "$ADB" install -r "$ARTIFACTS_DIR/app-debug.apk"
 "$ADB" install -r "$HARNESS_DIR/harness/build/outputs/apk/debug/harness-debug.apk"
 "$ADB" install -r "$HARNESS_DIR/harness/build/outputs/apk/androidTest/debug/harness-debug-androidTest.apk"
-"$ADB" shell pm clear com.dayflow.app
+"$ADB" shell pm clear com.dayflowapp.mobile
 
 echo "== redirecting 10.0.2.2:443 -> 10.0.2.2:$REDIRECT_PORT (guest-only) =="
 "$ADB" root
@@ -35,7 +35,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "== running NotesScratchpadTest =="
-"$ADB" shell am instrument -w \
+run_instrumented_test \
   -e class com.dayflow.qa.harness.NotesScratchpadTest \
   com.dayflow.qa.harness.test/androidx.test.runner.AndroidJUnitRunner
 

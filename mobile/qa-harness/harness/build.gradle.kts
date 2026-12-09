@@ -24,7 +24,7 @@ android {
         // The package name of the already-installed, independently-built app under test.
         // Read by the test code via InstrumentationRegistry arguments rather than hardcoded in
         // multiple places, so it's a single point of truth if it ever needs to change.
-        testInstrumentationRunnerArguments["targetAppPackage"] = "com.dayflow.app"
+        testInstrumentationRunnerArguments["targetAppPackage"] = "com.dayflowapp.mobile"
     }
 
     buildTypes {

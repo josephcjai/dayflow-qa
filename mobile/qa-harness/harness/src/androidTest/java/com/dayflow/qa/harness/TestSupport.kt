@@ -13,24 +13,35 @@ import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import java.util.regex.Pattern
 
 /**
- * Shared, black-box UI-interaction helpers for driving the unmodified com.dayflow.app via
- * UiAutomator only — see mobile/docs/ARCHITECTURE.md §4. Extracted here once the same fragile
- * selector logic (disambiguating Compose's merged/unlabeled accessibility nodes) started getting
- * duplicated across test files; every quirk documented here was found the hard way against the
- * real app, not guessed.
+ * Shared, black-box UI-interaction helpers for driving the unmodified DayFlow app (package
+ * `com.dayflowapp.mobile` — renamed from `com.dayflow.app` in the 2026-12-07 security hardening
+ * release, see `build.gradle.kts`'s own `targetAppPackage` instrumentation arg) via UiAutomator
+ * only — see mobile/docs/ARCHITECTURE.md §4. Extracted here once the same fragile selector logic
+ * (disambiguating Compose's merged/unlabeled accessibility nodes) started getting duplicated
+ * across test files; every quirk documented here was found the hard way against the real app,
+ * not guessed.
  */
 object TestSupport {
-
-    const val TARGET_APP_PACKAGE = "com.dayflow.app"
 
     fun arg(name: String): String =
         InstrumentationRegistry.getArguments().getString(name)
             ?: throw IllegalStateException("Missing instrumentation argument: $name")
 
+    // Reads the same instrumentation arg build.gradle.kts's testInstrumentationRunnerArguments
+    // sets — BUT that mechanism only actually takes effect when Gradle itself invokes the test
+    // (e.g. connectedAndroidTest); every run-*.sh script here instead shells out to
+    // `adb shell am instrument` directly, which never receives it unless a caller passes
+    // `-e targetAppPackage ...` on that exact command line (only run-smoke-test.sh does). The
+    // fallback default is therefore the real single point of truth for every other script, not
+    // just a backstop — update it here if the target app's package ever changes again.
+    val TARGET_APP_PACKAGE: String =
+        InstrumentationRegistry.getArguments().getString("targetAppPackage", "com.dayflowapp.mobile")
+
     /**
-     * Clears com.dayflow.app's data (same effect as the run scripts' own `adb shell pm clear`,
+     * Clears the target app's data (same effect as the run scripts' own `adb shell pm clear`,
      * callable from inside a test). Needed by any test file with more than one @Test method that
      * reaches the logged-in state — JUnit's default method order isn't declaration order, and
      * `am instrument` runs every matching @Test in one process without a `pm clear` between them,
@@ -45,6 +56,22 @@ object TestSupport {
         ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes() }
     }
 
+    /**
+     * `appops get <pkg> SCHEDULE_EXACT_ALARM` reports two independent scopes — a package-scoped
+     * mode (what `appops set <pkg> ...` writes, and what `canScheduleExactAlarms()` reads at
+     * schedule time) and a UID-scoped mode (what the real OS "Alarms & reminders" Settings toggle
+     * writes). They don't sync with each other. Worse, logcat shows `AlarmManagerService` doing a
+     * periodic standby/permission reconciliation sweep every few minutes that snaps the
+     * package-scoped mode back toward the UID-scoped one — so granting only the package scope
+     * (as an earlier version of this helper's call sites did) holds for a few minutes and then
+     * silently reverts to inexact scheduling. Setting both scopes keeps the grant durable across
+     * that sweep.
+     */
+    fun grantExactAlarmPermission(device: UiDevice) {
+        device.executeShellCommand("appops set $TARGET_APP_PACKAGE SCHEDULE_EXACT_ALARM allow")
+        device.executeShellCommand("appops set --uid $TARGET_APP_PACKAGE SCHEDULE_EXACT_ALARM allow")
+    }
+
     fun launchApp(device: UiDevice) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         context.packageManager.getLaunchIntentForPackage(TARGET_APP_PACKAGE)!!
@@ -52,8 +79,8 @@ object TestSupport {
             .let(context::startActivity)
         // 45s was enough for every Phase 0-3 test, none of which launch right after a pm clear.
         // Phase 5's resetAppState()-then-launchApp pattern hit a real, logcat-confirmed first
-        // launch of "Displayed com.dayflow.app/.presentation.MainActivity for user 0: +52s854ms"
-        // — a fresh DB/DI cold start after data is cleared is genuinely slower than a normal
+        // launch of "Displayed <target app>/.presentation.MainActivity for user 0: +52s854ms" —
+        // a fresh DB/DI cold start after data is cleared is genuinely slower than a normal
         // launch, not a flake. 90s covers that with margin.
         check(device.wait(Until.hasObject(By.pkg(TARGET_APP_PACKAGE).depth(0)), 90_000)) {
             "App did not come to the foreground"
@@ -139,7 +166,7 @@ object TestSupport {
     fun dismissNotificationPermissionIfPresent(device: UiDevice, timeoutMs: Long = 25_000) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            val allow = device.findObject(By.text("Allow"))
+            val allow = systemAllowButton(device)
             if (allow != null) {
                 allow.click()
                 return
@@ -151,7 +178,7 @@ object TestSupport {
     /**
      * Polls for [targetText] to appear, for up to [timeoutMs], dismissing the
      * POST_NOTIFICATIONS system permission dialog (a different package,
-     * com.google.android.permissioncontroller, not com.dayflow.app) if it appears in the
+     * com.google.android.permissioncontroller, not com.dayflowapp.mobile) if it appears in the
      * meantime — its timing relative to whatever triggered it isn't fixed, so a one-shot check
      * before this loop can miss it.
      *
@@ -166,6 +193,48 @@ object TestSupport {
      */
     private const val TAG = "QaHarness"
 
+    // Scopes every generic "Allow" dismiss below to the system permission dialog's own package.
+    // The 2026-12-07 security/notification-reliability release added DayFlow's own in-app "Allow"
+    // button (Notification Intelligence's OS Permission Warning banner, opening
+    // Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM) with that exact same text — an unscoped
+    // By.text("Allow") now matches both, and since UiAutomator returns whichever instance it
+    // finds first, it was observed clicking DayFlow's own button instead of the system dialog's,
+    // navigating away to the real OS Settings app (com.android.settings) and leaving the test
+    // stranded there for good (confirmed via dumpsys window showing
+    // com.android.settings/.spa.SpaActivity as mCurrentFocus after a failure). Package-scoping
+    // this is the fix, not just a workaround: these calls were never meant to touch anything but
+    // the system POST_NOTIFICATIONS dialog in the first place.
+    private const val PERMISSION_CONTROLLER_PACKAGE = "com.google.android.permissioncontroller"
+    private fun systemAllowButton(device: UiDevice) =
+        device.findObject(By.text("Allow").pkg(PERMISSION_CONTROLLER_PACKAGE))
+    // A real dump of this dialog's UI tree showed its button text is "Don’t allow" — a
+    // Unicode right single quotation mark (U+2019), not the ASCII apostrophe a literal string
+    // match would assume. Matching "allow" is covered by systemAllowButton, so this only needs
+    // to distinguish "Don't"/"Don’t" from a possible "Deny" wording on other Android versions.
+    private val DENY_BUTTON_TEXT: Pattern = Pattern.compile(".*(Don.t allow|Deny).*", Pattern.CASE_INSENSITIVE)
+    private fun systemDenyButton(device: UiDevice) =
+        device.findObject(By.text(DENY_BUTTON_TEXT).pkg(PERMISSION_CONTROLLER_PACKAGE))
+
+    /**
+     * Like [pollUntilVisible]'s own no-scroll phase, but for waits where a system permission
+     * dialog must be explicitly DENIED rather than auto-allowed — namely right after a `pm
+     * revoke`, where DayFlow's own cold-start logic re-requests POST_NOTIFICATIONS immediately,
+     * and [pollUntilVisible]'s blind "click Allow if present" loop would otherwise silently
+     * re-grant the very permission the test just revoked before it ever checks the effect.
+     * Confirmed via logcat: using [pollUntilVisible] here produced a second
+     * `GrantPermissionsViewModel` grant result for POST_NOTIFICATIONS within ~10s of the
+     * revoke+kill, well before the "blocked in Android Settings" banner was ever checked.
+     */
+    fun pollUntilVisibleDenyingPermissionPrompt(device: UiDevice, targetText: String, timeoutMs: Long = 90_000): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (device.hasObject(By.textContains(targetText))) return true
+            systemDenyButton(device)?.click()
+            Thread.sleep(300)
+        }
+        return device.hasObject(By.textContains(targetText))
+    }
+
     fun pollUntilVisible(device: UiDevice, targetText: String, timeoutMs: Long = 30_000): Boolean {
         Log.d(TAG, "pollUntilVisible: looking for '$targetText'")
         val noScrollDeadline = System.currentTimeMillis() + minOf(timeoutMs, 8_000)
@@ -174,7 +243,7 @@ object TestSupport {
                 Log.d(TAG, "pollUntilVisible: found '$targetText' during no-scroll phase")
                 return true
             }
-            device.findObject(By.text("Allow"))?.click()
+            systemAllowButton(device)?.click()
             Thread.sleep(400)
         }
         Log.d(TAG, "pollUntilVisible: no-scroll phase exhausted for '$targetText'")
@@ -202,7 +271,7 @@ object TestSupport {
             // window above (observed appearing well past it) — if it's still here blocking
             // everything once the scroll phase starts, nothing finds a scrollable node at all
             // until it's dismissed.
-            device.findObject(By.text("Allow"))?.click()
+            systemAllowButton(device)?.click()
             Thread.sleep(300)
         }
         val found = mainScrollable()
@@ -219,7 +288,7 @@ object TestSupport {
         fun scanDirection(direction: Direction): Boolean {
             if (device.hasObject(By.textContains(targetText))) return true
             repeat(25) { step ->
-                device.findObject(By.text("Allow"))?.click()
+                systemAllowButton(device)?.click()
                 mainScrollable()?.scroll(direction, 0.8f)
                 if (device.hasObject(By.textContains(targetText))) {
                     Log.d(TAG, "pollUntilVisible: found '$targetText' scanning $direction after ${step + 1} step(s)")
@@ -254,7 +323,7 @@ object TestSupport {
                 // seconds, observed) that a single dedicated dismiss window before navigating
                 // isn't always enough — checking on every retry here means it gets caught
                 // whenever it actually shows up, not just in one fixed window beforehand.
-                device.findObject(By.text("Allow"))?.click()
+                systemAllowButton(device)?.click()
                 device.waitForIdle(2_000)
                 val node = device.wait(Until.findObject(By.textContains(text)), 5_000)
                     ?: throw IllegalStateException("No node containing \"$text\" found")
@@ -281,7 +350,7 @@ object TestSupport {
         var lastError: Throwable? = null
         repeat(maxAttempts) { attempt ->
             try {
-                device.findObject(By.text("Allow"))?.click()
+                systemAllowButton(device)?.click()
                 device.waitForIdle(2_000)
                 val node = device.wait(Until.findObject(By.descContains(desc)), 5_000)
                     ?: throw IllegalStateException("No node with content-description containing \"$desc\" found")
@@ -319,7 +388,7 @@ object TestSupport {
         var lastError: Throwable? = null
         repeat(maxAttempts) { attempt ->
             try {
-                device.findObject(By.text("Allow"))?.click()
+                systemAllowButton(device)?.click()
                 device.waitForIdle(2_000)
                 val candidates = device.wait(Until.findObjects(By.text(text)), 5_000)
                     ?: throw IllegalStateException("No node with exact text \"$text\" found")
@@ -335,6 +404,23 @@ object TestSupport {
             }
         }
         throw lastError ?: IllegalStateException("Could not click exact text \"$text\"")
+    }
+
+    /**
+     * Dismisses the soft keyboard only if it's actually showing, by checking `dumpsys
+     * input_method`'s `mInputShown` flag before calling `pressBack()`. An earlier attempt at this
+     * (re-tapping an already-selected tab to "steal focus") never dismissed anything — in Compose,
+     * setting a `mutableStateOf` to the value it already holds triggers no recomposition and
+     * clears no focus, so it was a no-op; a real run confirmed the IME was still covering the
+     * target UI afterward. An unconditional `pressBack()` is also wrong: when the IME is NOT
+     * shown, it navigates away instead (confirmed by a real failure) — hence the conditional check.
+     */
+    fun dismissImeIfShown(device: UiDevice) {
+        val output = device.executeShellCommand("dumpsys input_method")
+        if (output.contains("mInputShown=true")) {
+            device.pressBack()
+            device.waitForIdle(2_000)
+        }
     }
 
     /**
@@ -485,7 +571,7 @@ object TestSupport {
         var lastError: Throwable? = null
         repeat(maxAttempts) { attempt ->
             try {
-                device.findObject(By.text("Allow"))?.click()
+                systemAllowButton(device)?.click()
                 device.waitForIdle(2_000)
                 val label = device.wait(Until.findObject(By.textContains(labelText)), 5_000)
                     ?: throw IllegalStateException("No label containing \"$labelText\" found")
@@ -516,7 +602,7 @@ object TestSupport {
         var lastError: Throwable? = null
         repeat(maxAttempts) { attempt ->
             try {
-                device.findObject(By.text("Allow"))?.click()
+                systemAllowButton(device)?.click()
                 device.waitForIdle(2_000)
                 val label = device.wait(Until.findObject(By.textContains(labelText)), 5_000)
                     ?: throw IllegalStateException("No label containing \"$labelText\" found")
@@ -595,14 +681,14 @@ object TestSupport {
 
     /**
      * Dismisses the Export flow's Android share chooser (ACTION_SEND, a separate system Activity
-     * entirely outside com.dayflow.app) and confirms the app's own "Backup Export Ready"
+     * entirely outside com.dayflowapp.mobile) and confirms the app's own "Backup Export Ready"
      * confirmation dialog is visible afterward. That dialog's Compose state is set in the same
      * coroutine that calls startActivity() on the chooser, before the chooser's own window
      * necessarily has focus, so it's often already "showing" underneath the chooser the instant
      * this is called — checked first, so this never presses Back when it's already on the right
      * screen.
      *
-     * Sends **at most one** Back press, only once focus has genuinely left com.dayflow.app
+     * Sends **at most one** Back press, only once focus has genuinely left com.dayflowapp.mobile
      * ([UiDevice.getCurrentPackageName] confirms it) — never a retry loop that presses on a timer.
      * Two real failures on this exact flow, both root-caused via logcat, ruled that out:
      *   1. The chooser's window often isn't focused yet when an early press is sent
@@ -632,7 +718,7 @@ object TestSupport {
         if (device.hasObject(By.textContains("Backup Export Ready"))) return
 
         check(device.currentPackageName != TARGET_APP_PACKAGE) {
-            "Expected focus to leave com.dayflow.app (the share chooser taking it) before timing out, but it never did"
+            "Expected focus to leave com.dayflowapp.mobile (the share chooser taking it) before timing out, but it never did"
         }
 
         device.pressBack()

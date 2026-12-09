@@ -190,15 +190,22 @@ class SettingsPreferencesTest {
 
         TestSupport.registerAndLandOnMainShell(device, "QA Category Test", email, "CorrectHorseBattery9")
         TestSupport.openSettingsAtTop(device)
-        assertTrue("Expected to be able to scroll down to \"Custom Categories\"", TestSupport.scrollUntilVisible(device, "Custom Categories", maxSteps = 80, scrollPercent = 0.3f))
+        // Scrolling until "Custom Categories" (the section header) is visible used to also be
+        // enough to make "+ Add Category" (the same Row, just to its right) clickable — but the
+        // 2026-12-07 security hardening release added a large new "Notification Intelligence"
+        // section (OS permission warnings, the "Verify Delivery" / Test Alert button) above this
+        // one, pushing the whole row further down the sheet. Scrolling only until the header text
+        // peeks into view can now leave that same row's button still clipped at the bottom edge —
+        // scrolling until the button's OWN text is visible is the direct, no-longer-assumption-
+        // dependent fix.
+        assertTrue("Expected to be able to scroll down to \"+ Add Category\"", TestSupport.scrollUntilVisible(device, "+ Add Category", maxSteps = 80, scrollPercent = 0.3f))
 
-        // "+ Add Category" sits right next to the "Custom Categories" header, at the TOP of
-        // this section — click it here, before scrolling further down into the category list
-        // itself, rather than scrolling down first and having to scroll back up: this sheet's
-        // content keeps scrolling safely DOWN-only (see scrollUntilVisible's own doc for why
-        // scrolling UP on it risks dismissing the whole sheet), and a node scrolled far enough
-        // out of view can drop out of the accessibility tree entirely, not just become
-        // unclickable, so there's no scrolling back up to it later either.
+        // Click it here, before scrolling further down into the category list itself, rather
+        // than scrolling down first and having to scroll back up: this sheet's content keeps
+        // scrolling safely DOWN-only (see scrollUntilVisible's own doc for why scrolling UP on it
+        // risks dismissing the whole sheet), and a node scrolled far enough out of view can drop
+        // out of the accessibility tree entirely, not just become unclickable, so there's no
+        // scrolling back up to it later either.
         TestSupport.clickExactText(device, "+ Add Category")
         assertTrue(
             "Expected the Add Custom Category dialog to open",
@@ -262,9 +269,13 @@ class SettingsPreferencesTest {
         )
 
         TestSupport.clickDescNearLabel(device, "Delete", categoryName)
+        // 10s intermittently wasn't enough margin for the list to recompose after the delete (a
+        // real run failed here, then passed cleanly on retry with no other change) — the same
+        // genuine Compose-recomposition-lag pattern debugged at length for SecurityHardeningTest's
+        // sec9 this release, not a selector or logic bug. Widened to match that fix's margin.
         assertTrue(
             "Expected the deleted category's name to disappear from the list",
-            device.wait(Until.gone(By.textContains(categoryName)), 10_000)
+            device.wait(Until.gone(By.textContains(categoryName)), 45_000)
         )
     }
 

@@ -37,6 +37,19 @@ import { registerAndLoginViaUI } from './fixtures.js';
  * is deliberately NOT encoded as a test here: it's timing-dependent (~58% in a 12-run diagnostic),
  * so a test.fail would itself flake by occasionally passing. See the 2026-09-20 retest report and
  * e2e/daily-journal.spec.ts's header.
+ *
+ * UPDATE 2026-12-09 (commit 839d2b2): the Finding 12 persistence test below is now a `test.fail`
+ * marker again — this release introduced a regression to the exact fix it was guarding. Root
+ * cause confirmed by diffing src/js/app.js and src/js/notes.js against the previously-tested
+ * commit (df75e66a): a new `resetNotesEditorContext()` (notes.js) clears `STATE.failedNotesWeekKeys`
+ * — the per-week failed-save retry queue the Finding 12 fix added — and it's called unconditionally
+ * from `onAuthSuccess` (app.js), which runs on EVERY page load with a still-valid session, not just
+ * a genuine login/logout transition. The intent (per its own doc comment) was narrowly about
+ * preventing a stale pre-login textarea from bleeding into the next logged-in user — a real privacy
+ * concern — but wiring it into ordinary session restore means any reload during an outage silently
+ * discards the pending retry for that week, so the edit is never resent once the server recovers.
+ * Reproduced 4/4 (1 in the full suite run, 3/3 in isolated repeats) — not flaky. Reported, not
+ * fixed, per docs/GROUND_RULES.md.
  */
 test.describe('notes save behavior', () => {
   test('pure navigation (view-mode buttons, week nav) fires no notes save when notes were never touched', async ({
@@ -142,6 +155,7 @@ test.describe('notes save behavior', () => {
   test('a note whose save failed survives a reload during the outage and is sent after recovery (Finding 12 persistence)', async ({
     page,
   }) => {
+    test.fail(); // regressed by commit 839d2b2's resetNotesEditorContext() — see file header
     await registerAndLoginViaUI(page);
     const iso = (d: Date) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

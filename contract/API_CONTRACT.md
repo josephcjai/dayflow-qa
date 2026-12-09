@@ -226,6 +226,7 @@ All date parameters across the API (`weekStart`, `dueDate`, `slotKey` date prefi
   *(Generic response prevents email enumeration attacks. If Brevo API is configured, an email with a secure 1-hour expiration link is dispatched. In production, unconfigured email service returns 503 Service Unavailable. In local dev mode without Brevo credentials, the reset link is logged to server console).*
 - **Error Responses:**
   - `400 Bad Request`: `{ "error": "Valid email address is required" }`
+  - `429 Too Many Requests`: `{ "error": "Too many password reset requests. Please wait 15 minutes before trying again.", "retryAfterSeconds": ... }` *(IP limit: 5/15m in production. Per-email caps of 2/15m and 5/24h silently suppress dispatch while returning the generic 200 response to preserve anti-enumeration).*
   - `503 Service Unavailable`: `{ "error": "Email delivery service is currently unavailable. Please try again later." }`
 
 ---
@@ -274,6 +275,7 @@ All date parameters across the API (`weekStart`, `dueDate`, `slotKey` date prefi
   - `user_day_templates` (saved day blueprints)
   - `user_categories` (custom category definitions)
   - `password_reset_tokens` (active recovery tokens)
+  - `revoked_tokens` (server-side single-device logout denylist)
 - **Request Body (Password-based accounts):**
   ```json
   {
@@ -304,6 +306,29 @@ All date parameters across the API (`weekStart`, `dueDate`, `slotKey` date prefi
     - `{ "error": "This account has been suspended. Please contact support." }`
   - `404 Not Found`:
     - `{ "error": "User account not found" }`
+
+---
+
+### 1.10 Sign Out & Server-Side Token Revocation
+
+- **URL:** `POST /api/auth/logout`
+- **Auth Required:** Yes (`Bearer <token>`)
+- **Request Body (Optional):**
+  ```json
+  {
+    "allDevices": false
+  }
+  ```
+  - When `allDevices` is `false` (default): inserts the SHA-256 hash of the current JWT into `revoked_tokens` so only the current session is immediately revoked on the server without disconnecting other devices (e.g. mobile).
+  - When `allDevices` is `true`: increments `users.token_version`, immediately revoking every active JWT across all devices.
+- **Success Response (200 OK):**
+  ```json
+  {
+    "message": "Signed out successfully."
+  }
+  ```
+- **Error Responses:**
+  - `401 Unauthorized`: `{ "error": "Unauthorized access. Authentication token required." }`
 
 ---
 

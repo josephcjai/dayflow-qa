@@ -17,3 +17,20 @@ AVD_DEVICE_PROFILE="pixel_6"
 
 HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ARTIFACTS_DIR="$HARNESS_DIR/artifacts"
+
+# `adb shell am instrument -w ...` always exits 0 unless the instrumentation process itself fails
+# to start — a real JUnit test failure inside it is only reported in the output text ("FAILURES!!!"),
+# never via the shell's own exit code. Every run-*-test.sh script's `set -e` was blind to this: a
+# script could print "== running SomeTest ==" followed by real FAILURES!!! output and still exit 0,
+# making run-all-mobile-tests.sh's SUMMARY report "PASS" for a script that had just failed. Every
+# call site in this folder should go through this helper instead of calling `am instrument` via
+# "$ADB" shell directly, so a real test failure actually fails the script.
+run_instrumented_test() {
+  local output
+  output=$("$ADB" shell am instrument -w "$@" 2>&1)
+  echo "$output"
+  if echo "$output" | grep -q "FAILURES!!!"; then
+    echo "Instrumented test run reported FAILURES!!! above — treating this run as failed." >&2
+    return 1
+  fi
+}

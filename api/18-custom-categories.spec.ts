@@ -9,6 +9,11 @@
  * with no pending-save protection at all — not even for a brand-new category) is covered in
  * e2e/custom-categories.spec.ts, since it depends on the client's `syncCategoriesWithApi()`, not
  * just this API in isolation.
+ *
+ * UPDATE 2026-12-09: added strict `#RRGGBB` hex-color validation and a per-user category quota
+ * (`MAX_CATEGORIES_PER_USER`, default 50) tests for commit 839d2b2's security-hardening release —
+ * confirmed the exact regex (`/^#[0-9a-fA-F]{6}$/`) and quota-check placement (enforced on insert
+ * of a genuinely new category, not the unarchive-restore path) by reading categoryRoutes.ts directly.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { registerTestUser, type TestUser } from '../shared/testUser.js';
@@ -156,5 +161,45 @@ describe('custom categories API (GET/POST/PUT/DELETE /api/categories)', () => {
     expect(put.status).toBe(400);
     const del = await user.client.delete('/categories/not-a-real-uuid');
     expect(del.status).toBe(400);
+  });
+
+  it('rejects a malformed color on both POST and PUT, but accepts a valid #RRGGBB on both', async () => {
+    const badCreate = await user.client.post('/categories', { name: 'Bad Color Create', color: 'blue' });
+    expect(badCreate.status).toBe(400);
+    expect(badCreate.body.error).toMatch(/valid hex color/i);
+
+    const shortHex = await user.client.post('/categories', { name: 'Short Hex', color: '#fff' });
+    expect(shortHex.status).toBe(400);
+
+    const goodCreate = await user.client.post('/categories', { name: 'Good Color Create', color: '#AB12CD' });
+    expect(goodCreate.status).toBe(201);
+    expect(goodCreate.body.category.color).toBe('#AB12CD');
+
+    const badPut = await user.client.request('PUT', `/categories/${goodCreate.body.category.id}`, { color: 'not-a-color' });
+    expect(badPut.status).toBe(400);
+
+    const goodPut = await user.client.request('PUT', `/categories/${goodCreate.body.category.id}`, { color: '#000000' });
+    expect(goodPut.status).toBe(200);
+    expect(goodPut.body.category.color).toBe('#000000');
+  });
+
+  it('a 51st category is rejected once the 50-per-account quota (MAX_CATEGORIES_PER_USER) is reached', async () => {
+    const qu = await registerTestUser();
+
+    // 7 defaults are auto-seeded on first GET; create categories until exactly 50 total exist.
+    await qu.client.get('/categories');
+    const existing = (await qu.client.get('/categories')).body.categories.length;
+    const toCreate = 50 - existing;
+    for (let i = 0; i < toCreate; i++) {
+      const res = await qu.client.post('/categories', { name: `Quota Filler ${i}` });
+      expect(res.status).toBe(201);
+    }
+
+    const atLimit = await qu.client.get('/categories');
+    expect(atLimit.body.categories).toHaveLength(50);
+
+    const overLimit = await qu.client.post('/categories', { name: 'One Too Many' });
+    expect(overLimit.status).toBe(400);
+    expect(overLimit.body.error).toMatch(/category limit reached/i);
   });
 });

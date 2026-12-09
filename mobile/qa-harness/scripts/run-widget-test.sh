@@ -23,7 +23,7 @@ echo "== installing APKs =="
 "$ADB" install -r "$ARTIFACTS_DIR/app-debug.apk"
 "$ADB" install -r "$HARNESS_DIR/harness/build/outputs/apk/debug/harness-debug.apk"
 "$ADB" install -r "$HARNESS_DIR/harness/build/outputs/apk/androidTest/debug/harness-debug-androidTest.apk"
-"$ADB" shell pm clear com.dayflow.app
+"$ADB" shell pm clear com.dayflowapp.mobile
 
 echo "== redirecting 10.0.2.2:443 -> 10.0.2.2:$REDIRECT_PORT (guest-only) =="
 "$ADB" root
@@ -42,7 +42,7 @@ echo "== granting the harness app permission to bind widgets without a confirmat
 "$ADB" shell appwidget grantbind --package com.dayflow.qa.harness --user 0
 
 echo "== running WidgetTest =="
-"$ADB" shell am instrument -w \
+run_instrumented_test \
   -e class com.dayflow.qa.harness.WidgetTest \
   -e qaEmail "$QA_EMAIL" \
   -e qaPassword "$QA_PASSWORD" \

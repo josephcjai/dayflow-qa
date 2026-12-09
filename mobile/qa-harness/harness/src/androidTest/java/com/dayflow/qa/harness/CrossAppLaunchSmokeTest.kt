@@ -13,7 +13,8 @@ import org.junit.runner.RunWith
 /**
  * Phase 0 proof-of-concept: confirms that a QA-owned instrumentation test APK, built and
  * installed entirely independently of the DayFlow mobile source tree, can launch and observe
- * the already-installed, unmodified app-under-test (com.dayflow.app) using only UiAutomator.
+ * the already-installed, unmodified app-under-test (com.dayflowapp.mobile — renamed from
+ * com.dayflow.app in the 2026-12-07 security hardening release) using only UiAutomator.
  *
  * This validates the architecture decision in mobile/docs/ARCHITECTURE.md §4: black-box,
  * cross-app instrumentation without a manifest-level targetPackage override and without any
@@ -23,7 +24,7 @@ import org.junit.runner.RunWith
 class CrossAppLaunchSmokeTest {
 
     private val targetAppPackage: String =
-        InstrumentationRegistry.getArguments().getString("targetAppPackage", "com.dayflow.app")
+        InstrumentationRegistry.getArguments().getString("targetAppPackage", "com.dayflowapp.mobile")
 
     @Test
     fun targetAppIsInstalled() {

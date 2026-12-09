@@ -63,4 +63,31 @@ describe('todo & notes persistence round-trip', () => {
     const del = await user.client.delete('/todos/not-a-uuid-1759843200000');
     expect(del.status).toBe(400);
   });
+
+  /**
+   * Added 2026-12-09 for commit 839d2b2's security-hardening release (H1) —
+   * `MAX_TODOS_PER_WEEK` (default 200), enforced per `week_id` (i.e. per user per week) before
+   * inserting a new todo item, confirmed by reading todoRoutes.ts's `POST /todos/todo` handler.
+   */
+  it('a 201st todo item in the same week is rejected once the 200-per-week quota is reached', async () => {
+    const user = await registerTestUser();
+    const quotaWeek = '2026-12-07';
+
+    const creates = Array.from({ length: 200 }, (_, i) =>
+      user.client.post('/todos/todo', { weekStart: quotaWeek, text: `Quota item ${i}` })
+    );
+    const results = await Promise.all(creates);
+    expect(results.every((r) => r.status === 200)).toBe(true);
+
+    const view = await user.client.get(`/todos/week/${quotaWeek}`);
+    expect(view.body.todos).toHaveLength(200);
+
+    const overLimit = await user.client.post('/todos/todo', { weekStart: quotaWeek, text: 'One too many' });
+    expect(overLimit.status).toBe(400);
+    expect(overLimit.body.error).toMatch(/weekly todo limit reached/i);
+
+    // A different week for the same user is unaffected — the quota is per-week, not per-account.
+    const otherWeek = await user.client.post('/todos/todo', { weekStart: '2026-12-14', text: 'Different week' });
+    expect(otherWeek.status).toBe(200);
+  });
 });

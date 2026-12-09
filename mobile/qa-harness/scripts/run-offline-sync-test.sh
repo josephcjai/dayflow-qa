@@ -23,7 +23,7 @@ echo "== installing APKs =="
 "$ADB" install -r "$ARTIFACTS_DIR/app-debug.apk"
 "$ADB" install -r "$HARNESS_DIR/harness/build/outputs/apk/debug/harness-debug.apk"
 "$ADB" install -r "$HARNESS_DIR/harness/build/outputs/apk/androidTest/debug/harness-debug-androidTest.apk"
-"$ADB" shell pm clear com.dayflow.app
+"$ADB" shell pm clear com.dayflowapp.mobile
 
 echo "== redirecting 10.0.2.2:443 -> 10.0.2.2:$REDIRECT_PORT (guest-only) =="
 "$ADB" root
@@ -39,7 +39,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "== running OfflineSyncTest =="
-"$ADB" shell am instrument -w \
+run_instrumented_test \
   -e class com.dayflow.qa.harness.OfflineSyncTest \
   -e qaEmail "$QA_EMAIL" \
   -e qaPassword "$QA_PASSWORD" \
@@ -47,7 +47,7 @@ echo "== running OfflineSyncTest =="
 
 echo "== reading the offline-created todo's title back from the device =="
 # Written by OfflineSyncTest to its OWN (the harness test APK's) internal storage, not
-# com.dayflow.app's — the test runs as the harness's self-instrumenting target context, and
+# com.dayflowapp.mobile's — the test runs as the harness's self-instrumenting target context, and
 # there's no reason it needs to write into the app-under-test's own storage for this. Internal
 # storage, not external: getExternalFilesDir(null) pointed at a path that didn't actually exist
 # on this AVD. adb root (already established above, for iptables) can read any app's internal

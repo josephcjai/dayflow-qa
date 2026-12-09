@@ -4,7 +4,8 @@
         Deliberately minimal: this module has no UI of its own beyond WidgetHostActivity
         (needed only to give the AppWidgetHostView a window to attach to — see that class's own
         comment) and no launcher Activity. Its job is to host androidTest code that drives the
-        already-installed DayFlow app (com.dayflow.app) from the outside, via UiAutomator.
+        already-installed DayFlow app (com.dayflowapp.mobile — renamed from com.dayflow.app in
+        the 2026-12-07 security hardening release) from the outside, via UiAutomator.
     -->
 
     <!--
@@ -13,10 +14,10 @@
         NameNotFoundException, even though the package is actually installed. This grants
         the harness visibility into exactly one other package (the app under test) and
         nothing else — it is not a QUERY_ALL_PACKAGES permission and has no effect on
-        com.dayflow.app itself.
+        com.dayflowapp.mobile itself.
     -->
     <queries>
-        <package android:name="com.dayflow.app" />
+        <package android:name="com.dayflowapp.mobile" />
     </queries>
 
     <application>

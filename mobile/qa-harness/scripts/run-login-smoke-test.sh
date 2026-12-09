@@ -30,7 +30,7 @@ echo "== installing APKs =="
 # Reset to a fresh, logged-out state every run (not just force-stop) — this test specifically
 # exercises the login flow, which a leftover session token from a prior run would skip past
 # entirely. Disposable-per-run, same principle as the backend stack being torn down with -v.
-"$ADB" shell pm clear com.dayflow.app
+"$ADB" shell pm clear com.dayflowapp.mobile
 
 echo "== redirecting 10.0.2.2:443 -> 10.0.2.2:$REDIRECT_PORT (guest-only) =="
 "$ADB" root
@@ -44,7 +44,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "== running LoginAndSeededDataTest =="
-"$ADB" shell am instrument -w \
+run_instrumented_test \
   -e class com.dayflow.qa.harness.LoginAndSeededDataTest \
   -e qaEmail "$QA_EMAIL" \
   -e qaPassword "$QA_PASSWORD" \

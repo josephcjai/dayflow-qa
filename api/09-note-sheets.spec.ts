@@ -9,6 +9,13 @@
  * sharing a user doesn't let one test's saved sheets bleed into another's "brand new week" checks.
  * Only the cross-user test needs two genuinely separate registrations. See
  * 07-date-bounds.spec.ts's header for why this matters for the suite's shared rate-limit budget.
+ *
+ * UPDATE 2026-12-09: added tests for the new application-level size caps from commit 839d2b2's
+ * security-hardening release (H1/H3) — `MAX_SHEET_CONTENT_CHARS` (50,000 chars/sheet or per daily
+ * entry), `MAX_NOTES_TOTAL_BYTES` (150,000 bytes serialized across all sheets), and
+ * `MAX_NOTE_SHEETS_PER_WEEK` (20 sheets). All three reject with a clean 4xx (413 for the two size
+ * caps, 400 for the sheet-count cap) rather than silently truncating user content — confirmed by
+ * reading todoRoutes.ts's `POST /todos/notes` handler directly.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { registerTestUser, type TestUser } from '../shared/testUser.js';
@@ -48,7 +55,13 @@ describe('note sheets', () => {
     expect(journal.content).toBe('Monday reflections');
     expect(journal.icon).toBe('📓'); // exercises real UTF-8 round-trip, not just ASCII
     expect(custom.title).toBe('Sprint Retro');
-    expect(custom.isDefault).toBe(false);
+    // UPDATE 2026-12-09: commit 839d2b2's new noteSheets sanitizer (todoRoutes.ts) spreads
+    // `isDefault` into the cleaned sheet only when truthy, so an explicit `isDefault: false` is now
+    // omitted from the stored/returned object (`undefined`) rather than kept as a literal `false`.
+    // Confirmed harmless: the only client-side read (src/js/notes.js:1422) is `if (!sheet.isDefault)`,
+    // a falsy check that treats `undefined` and `false` identically — so this is a benign API
+    // contract change, not a functional regression. Assertion loosened to match.
+    expect(custom.isDefault).toBeFalsy();
   });
 
   it("the journal sheet's content syncs into the legacy `notes` field", async () => {
@@ -75,6 +88,52 @@ describe('note sheets', () => {
     // No noteSheets were ever saved for this week, so the default set is synthesized again —
     // confirming a legacy-only save doesn't corrupt or block the sheets feature.
     expect(view.body.noteSheets.map((s: any) => s.id)).toEqual(DEFAULT_SHEET_IDS);
+  });
+
+  it('a single sheet over 50,000 characters is rejected with 413, naming the offending sheet', async () => {
+    const weekStart = '2026-12-01';
+    const res = await user.client.post('/todos/notes', {
+      weekStart,
+      noteSheets: [{ id: 'journal', title: 'Too Big', icon: '📓', content: 'x'.repeat(50001) }],
+    });
+    expect(res.status).toBe(413);
+    expect(res.body.error).toMatch(/too big/i);
+    expect(res.body.error).toMatch(/50,000-character limit/);
+  });
+
+  it('exactly 50,000 characters in a sheet is accepted (boundary is inclusive)', async () => {
+    const weekStart = '2026-12-02';
+    const res = await user.client.post('/todos/notes', {
+      weekStart,
+      noteSheets: [{ id: 'journal', title: 'Exactly At Limit', icon: '📓', content: 'x'.repeat(50000) }],
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it('a dailyContent entry over 50,000 characters is rejected with 413 as well', async () => {
+    const weekStart = '2026-12-03';
+    const res = await user.client.post('/todos/notes', {
+      weekStart,
+      noteSheets: [{ id: 'journal', title: 'Daily Overflow', icon: '📓', content: 'fine', dailyContent: { '2026-12-03': 'y'.repeat(50001) } }],
+    });
+    expect(res.status).toBe(413);
+    expect(res.body.error).toMatch(/daily note/i);
+  });
+
+  it('several sheets each under the per-sheet cap, but summing past 150,000 bytes total, are rejected with 413', async () => {
+    const weekStart = '2026-12-04';
+    const sheets = [0, 1, 2, 3].map((i) => ({ id: `big${i}`, title: `Big Sheet ${i}`, icon: '📚', content: 'z'.repeat(45000) }));
+    const res = await user.client.post('/todos/notes', { weekStart, noteSheets: sheets });
+    expect(res.status).toBe(413);
+    expect(res.body.error).toMatch(/payload exceeds maximum allowed size/i);
+  });
+
+  it('more than 20 note sheets in one save is rejected with 400, not truncated', async () => {
+    const weekStart = '2026-12-05';
+    const sheets = Array.from({ length: 21 }, (_, i) => ({ id: `s${i}`, title: `Sheet ${i}`, icon: '📝', content: '' }));
+    const res = await user.client.post('/todos/notes', { weekStart, noteSheets: sheets });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/maximum 20 note sheets/i);
   });
 
   it("cross-user: B's GET never includes any of A's note sheet content", async () => {

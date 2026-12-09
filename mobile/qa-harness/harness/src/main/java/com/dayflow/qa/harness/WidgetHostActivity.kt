@@ -29,9 +29,11 @@ class WidgetHostActivity : Activity() {
     companion object {
         private const val TAG = "WidgetHostActivity"
         private const val HOST_ID = 1
+        // com.dayflowapp.mobile — renamed from com.dayflow.app in the 2026-12-07 security
+        // hardening release.
         private val DAYFLOW_WIDGET_PROVIDER = ComponentName(
-            "com.dayflow.app",
-            "com.dayflow.app.presentation.widget.DayFlowWidgetReceiver"
+            "com.dayflowapp.mobile",
+            "com.dayflowapp.mobile.presentation.widget.DayFlowWidgetReceiver"
         )
     }
 

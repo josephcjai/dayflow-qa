@@ -10,6 +10,14 @@ import { waitForResetLink } from '../shared/mailbox.js';
  * (`#reset-password?token=…&email=…`) a user's email client would open.
  *
  * Batched in test:e2e:batch3 (see package.json) to stay inside the shared auth rate-limit budget.
+ *
+ * UPDATE 2026-12-09 for commit 839d2b2's security-hardening release (C1): a new 60-second
+ * client-side resend cooldown (sessionStorage-backed, src/js/app.js) now disables
+ * #landingForgotSubmitBtn immediately after a request — the enumeration test below used to assert
+ * the button re-enabled "after the request" to submit a second email in the same loop; that
+ * assumption is now simply wrong by design, not a regression, so it clears the cooldown key between
+ * loop iterations instead (the enumeration check itself has nothing to do with the cooldown). Added
+ * a dedicated test for the cooldown's own behavior, mirroring the mobile app's equivalent SEC-1 coverage.
  */
 const OLD_PW = 'CorrectHorseBattery9';
 const NEW_PW = 'BrandNewPassw0rd!';
@@ -48,16 +56,35 @@ test.describe('forgot / reset password (login screen)', () => {
 
     const messages: string[] = [];
     for (const email of [knownEmail, `nobody-${randomUUID()}@dayflow-qa.test`]) {
+      // Bypass the new 60s resend cooldown (unrelated to what this test checks) so both emails can
+      // be submitted back-to-back.
+      await page.evaluate(() => sessionStorage.removeItem('dayflow_forgot_cooldown_until'));
       await page.click('#landingForgotPasswordLink');
       await page.fill('#landingForgotEmail', email);
       await page.click('#landingForgotSubmitBtn');
       await expect(page.locator('#landingForgotStatusMsg')).toBeVisible();
-      await expect(page.locator('#landingForgotSubmitBtn')).toBeEnabled(); // button recovers after the request
       messages.push((await page.locator('#landingForgotStatusMsg').textContent()) ?? '');
       await page.click('#landingForgotBackToSignIn');
     }
     expect(messages[0]).toMatch(/if an account exists/i);
     expect(messages[1]).toBe(messages[0]); // no enumeration through the UI either
+  });
+
+  test('the resend button enters a 60-second cooldown after a request, and survives a reload', async ({ page }) => {
+    await page.goto('/');
+    await page.click('#landingForgotPasswordLink');
+    await page.fill('#landingForgotEmail', `qa-e2e-${randomUUID()}@dayflow-qa.test`);
+    await page.click('#landingForgotSubmitBtn');
+    await expect(page.locator('#landingForgotStatusMsg')).toBeVisible();
+
+    await expect(page.locator('#landingForgotSubmitBtn')).toBeDisabled();
+    await expect(page.locator('#landingForgotSubmitBtn')).toContainText(/resend available in \d+s/i);
+
+    // sessionStorage-backed, so it must survive a reload rather than resetting to enabled.
+    await page.reload();
+    await page.click('#landingForgotPasswordLink');
+    await expect(page.locator('#landingForgotSubmitBtn')).toBeDisabled();
+    await expect(page.locator('#landingForgotSubmitBtn')).toContainText(/resend available in \d+s/i);
   });
 
   test('the emailed link opens the reset form; mismatched passwords and a wrong token are rejected with a visible error', async ({
