@@ -9,7 +9,6 @@ import androidx.test.uiautomator.Until
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -130,6 +129,18 @@ class WidgetTest {
         // *outcome*, not to pin down exactly when Glance's async rendering reflects it back
         // on-screen. The reliable signal is the same Room row read back through the app's own
         // normal UI, which every other test in this suite already trusts.
+        //
+        // UPDATE 2026-12-16: explicitly closing WidgetHostActivity here (rather than just
+        // launching over it) matters now that widget-fix retesting surfaced a real harness bug —
+        // this activity's AppWidgetHost(HOST_ID=1) was never torn down between tests in the same
+        // `am instrument` process (MonitoringInstrumentation only force-finishes leftover
+        // activities once, after the whole suite finishes), so multiple still-alive instances
+        // ended up calling startListening() for the same host ID concurrently. Confirmed via
+        // logcat: allocateAppWidgetId()/startListening() firing repeatedly for overlapping
+        // instances mid-run. pressBack() here runs this activity's real onDestroy() (which calls
+        // deleteAppWidgetId + stopListening()) immediately, before the next test's own
+        // WidgetHostActivity launches, instead of letting registrations pile up all run.
+        device.pressBack()
         TestSupport.launchApp(device)
         assertTrue(
             "Expected the slot's status to read back as Done through the app's own schedule " +
@@ -194,6 +205,10 @@ class WidgetTest {
             "Expected the old unconditional empty-slot text to be replaced by the up-next state",
             device.hasObject(By.textContains("Available 30-min block"))
         )
+        // See the 2026-12-16 update in widgetRendersCurrentSlotAndMarkDoneSyncsImmediately's own
+        // comment — closes this test's own WidgetHostActivity/AppWidgetHost registration before
+        // the next widget test in this same process launches its own.
+        device.pressBack()
     }
 
     /**
@@ -232,30 +247,33 @@ class WidgetTest {
      * file, since the refresh action's "re-render from the real data" outcome is identical to
      * that test's own starting state.
      *
-     * UPDATE 2026-12-15 — FINDING, not a test bug: the "↻" button can never be found or tapped
-     * here because the entire header Row that contains it (the "DayFlow" title, time range, AND
-     * the refresh button — see DayFlowWidget.kt lines ~143-185) never renders at all whenever the
-     * widget is displaying the CURRENT slot (`displaySlot.isUpcoming == false`). Confirmed
-     * reproducible 4/4 times via a direct `device.dumpWindowHierarchy` of the live widget: the
-     * task title, category row, and bottom status/Button row all render correctly with the right
-     * live data, but zero nodes for "DayFlow", the time range, or "↻" ever appear — not a timing
-     * issue (reproduced after a 90s render wait) and not stale/shared seed data (reproduced with
-     * both a fresh, never-Done seed showing "✓ Mark Done" and a previously-Done seed showing "✓
-     * Completed on Schedule" — identical missing-header result either way). The structurally
-     * identical header Row DOES render correctly (own "DayFlow • Next" text and amber color
-     * confirmed via a passing assertion) in `widgetShowsUpcomingTaskAsUpNextWhenCurrentSlotIsEmpty`
-     * above, where `isUpcoming == true` — so whatever's wrong is specific to the non-upcoming
-     * branch, not the Row/Spacer/Box structure itself. Reporting as a real app bug rather than
-     * guessing further at Glance-internals root cause blind; @Ignore'd rather than left to hard-fail
-     * the suite (no `test.fail()`-equivalent convention exists for JUnit4 in this harness, per
-     * SecurityHardeningTest's own file — this is the first case that needed one).
+     * UPDATE 2026-12-15 — FINDING (Finding 1, now RESOLVED, see 2026-12-16 update below): the "↻"
+     * button could never be found or tapped here because the entire header Row that contains it
+     * (the "DayFlow" title, time range, AND the refresh button — see DayFlowWidget.kt lines
+     * ~143-185) never rendered at all whenever the widget was displaying the CURRENT slot
+     * (`displaySlot.isUpcoming == false`). Confirmed reproducible 4/4 times via a direct
+     * `device.dumpWindowHierarchy` of the live widget: the task title, category row, and bottom
+     * status/Button row all rendered correctly with the right live data, but zero nodes for
+     * "DayFlow", the time range, or "↻" ever appeared — not a timing issue (reproduced after a 90s
+     * render wait) and not stale/shared seed data (reproduced with both a fresh, never-Done seed
+     * showing "✓ Mark Done" and a previously-Done seed showing "✓ Completed on Schedule" —
+     * identical missing-header result either way). The structurally identical header Row DID
+     * render correctly (own "DayFlow • Next" text and amber color confirmed via a passing
+     * assertion) in `widgetShowsUpcomingTaskAsUpNextWhenCurrentSlotIsEmpty` above, where
+     * `isUpcoming == true` — so whatever was wrong was specific to the non-upcoming branch, not the
+     * Row/Spacer/Box structure itself. Reported as a real app bug; @Ignore'd rather than left to
+     * hard-fail the suite (no `test.fail()`-equivalent convention exists for JUnit4 in this
+     * harness, per SecurityHardeningTest's own file — this was the first case that needed one).
+     *
+     * UPDATE 2026-12-16 (commit 73dae07, "fix(widget): set explicit Glance bounds on header row and
+     * refresh button so header always renders"): dev's own root cause — in Glance 1.1.0, adding
+     * `.clickable()` to a `Box` with no explicit width/height inserts a `fillMaxSize()` ripple
+     * overlay, and Glance's bottom-up `normalizeSizes()` pass then promotes the whole containing
+     * header Row from `Wrap` to `Fill`, corrupting its layout — explains why the bug was specific to
+     * the branch containing the clickable refresh button. Fix adds explicit `.height(26.dp)` to the
+     * header Row and `.width(28.dp).height(24.dp)` to the refresh Box. Un-`@Ignore`'d per the dev
+     * team's own request to confirm this empirically rather than take the fix on faith.
      */
-    @Ignore(
-        "FINDING: the widget's header row (title, time range, and the \"↻\" refresh button) " +
-            "never renders when displaying the current (non-upcoming) slot — confirmed via direct " +
-            "UI dump, reproducible regardless of Done/Pending status or render-wait time. See this " +
-            "test's own doc comment above."
-    )
     @Test
     fun widgetManualRefreshButtonDoesNotCrashAndStillRendersCorrectData() {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
@@ -281,10 +299,29 @@ class WidgetTest {
             "WidgetHostActivity reported BIND_FAILED",
             device.wait(Until.hasObject(By.text("BIND_FAILED")), 5_000)
         )
-        // Same Glance SessionWorker latency as the other two tests' identical assertion.
+        // UPDATE 2026-12-16: running this test in isolation (not as part of the full suite) during
+        // widget-fix retesting showed this 90s wait genuinely isn't always enough — the very first
+        // widget bind in a fresh `am instrument` process is slower than a later one in the same
+        // process (same "cold DI/DB start" cost TestSupport.launchApp's own comment already
+        // documents for the main app, here affecting the target app's Glance/WorkManager
+        // infrastructure instead). 180s matches that same "genuinely slow under contention, not a
+        // flake" precedent rather than guessing another number.
         assertTrue(
             "Expected the hosted widget to render the seeded current-slot task before refreshing",
-            device.wait(Until.hasObject(By.textContains(plannedTask)), 90_000)
+            device.wait(Until.hasObject(By.textContains(plannedTask)), 180_000)
+        )
+        // Separately: logcat during these same retests showed Glance applying this widget's task
+        // card and its header Row as distinct partial updates rather than one atomic paint — the
+        // task card (and plannedTask above) can land before the header Row's own "↻" node has
+        // composed, so waiting on plannedTask alone isn't proof the refresh button itself is
+        // present yet. Confirmed via a direct window-hierarchy dump that "↻" does render correctly
+        // post-fix; this explicit wait (rather than relying on clickTextContains's own shorter
+        // internal retry budget starting cold) is to make that render lag inside this test's own
+        // control rather than letting it consume the click helper's unrelated retry-on-stale-node
+        // budget.
+        assertTrue(
+            "Expected the widget's header row to finish rendering the \"↻\" refresh button",
+            device.wait(Until.hasObject(By.textContains("↻")), 180_000)
         )
 
         TestSupport.clickTextContains(device, "↻")
@@ -297,5 +334,9 @@ class WidgetTest {
             "Expected the widget to still show the correct seeded task after the manual refresh",
             device.wait(Until.hasObject(By.textContains(plannedTask)), 90_000)
         )
+        // See the 2026-12-16 update in widgetRendersCurrentSlotAndMarkDoneSyncsImmediately's own
+        // comment — closes this test's own WidgetHostActivity/AppWidgetHost registration before
+        // the next widget test in this same process launches its own.
+        device.pressBack()
     }
 }
