@@ -179,7 +179,19 @@ class NotificationReliabilityTest {
             "Expected to have left DayFlow for the OS App Notification Settings screen",
             device.wait(Until.hasObject(By.checkable(true)), 10_000)
         )
-        val osToggle = device.findObjects(By.checkable(true)).firstOrNull()
+        // UPDATE 2026-12-15: a bare findObjects() right after the wait() above can race the OS
+        // Settings screen's own open transition — the wait's successful poll can catch a
+        // transient checkable node from the transition animation itself, gone again by the time
+        // this synchronous findObjects() call runs a beat later, before the real toggle has
+        // rendered. Short polling retry instead of a single snapshot; confirmed this is a
+        // pre-existing harness timing gap, not a DayFlow app regression (this screen is
+        // com.android.settings, entirely outside the app under test).
+        var osToggle = device.findObjects(By.checkable(true)).firstOrNull()
+        val toggleDeadline = System.currentTimeMillis() + 5_000
+        while (osToggle == null && System.currentTimeMillis() < toggleDeadline) {
+            Thread.sleep(300)
+            osToggle = device.findObjects(By.checkable(true)).firstOrNull()
+        }
         assertTrue("Expected a toggle on the OS App Notification Settings screen", osToggle != null)
         if (osToggle!!.isChecked != true) osToggle.click()
         device.pressBack()

@@ -25,12 +25,23 @@ ARTIFACTS_DIR="$HARNESS_DIR/artifacts"
 # making run-all-mobile-tests.sh's SUMMARY report "PASS" for a script that had just failed. Every
 # call site in this folder should go through this helper instead of calling `am instrument` via
 # "$ADB" shell directly, so a real test failure actually fails the script.
+#
+# UPDATE 2026-12-15: grepping only for "FAILURES!!!" missed a real failure mode — a target-process
+# crash mid-run prints "INSTRUMENTATION_RESULT: shortMsg=Process crashed." (no "FAILURES!!!" at
+# all), which this helper silently treated as a pass. Caught via a mobile regression round where
+# AuthCompletionTest's process crash was reported as PASS in the chain's own SUMMARY. A genuinely
+# clean run always prints an explicit "OK (" tests-count line, so success now requires seeing that
+# line, not just the absence of "FAILURES!!!".
 run_instrumented_test() {
   local output
   output=$("$ADB" shell am instrument -w "$@" 2>&1)
   echo "$output"
   if echo "$output" | grep -q "FAILURES!!!"; then
     echo "Instrumented test run reported FAILURES!!! above — treating this run as failed." >&2
+    return 1
+  fi
+  if ! echo "$output" | grep -q "OK ("; then
+    echo "Instrumented test run never printed an \"OK (\" success line (e.g. a process crash) — treating this run as failed." >&2
     return 1
   fi
 }

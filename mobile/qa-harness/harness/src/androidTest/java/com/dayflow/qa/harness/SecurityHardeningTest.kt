@@ -371,8 +371,11 @@ class SecurityHardeningTest {
         // margin below is 90s — generous against real observed lag, not guessed.
         field!!.text = "a".repeat(46_000)
         assertTrue(
+            // UPDATE 2026-12-14 (commit 4fc2b03): TodosScreen's counter/footer copy was shortened
+            // as part of a layout-alignment pass ("Approaching 50,000-char sheet limit" -> "Near
+            // 50k limit") — purely cosmetic, same WARN_SHEET_CHARS threshold and color change.
             "Expected the footer to warn once past the 45,000-char WARN threshold",
-            device.wait(Until.hasObject(By.textContains("Approaching 50,000-char sheet limit")), 90_000)
+            device.wait(Until.hasObject(By.textContains("Near 50k limit")), 90_000)
         )
         assertTrue(
             "Expected the live counter to read 46,000 / 50,000 chars",

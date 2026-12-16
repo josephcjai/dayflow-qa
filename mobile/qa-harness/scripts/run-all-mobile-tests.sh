@@ -42,6 +42,8 @@ SCRIPTS=(
   run-day-templates-test.sh
   run-bulk-slot-actions-test.sh
   run-notes-scratchpad-test.sh
+  run-security-hardening-test.sh
+  run-notification-reliability-test.sh
 )
 
 declare -a RESULTS=()

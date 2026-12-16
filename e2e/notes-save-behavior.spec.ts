@@ -50,6 +50,16 @@ import { registerAndLoginViaUI } from './fixtures.js';
  * discards the pending retry for that week, so the edit is never resent once the server recovers.
  * Reproduced 4/4 (1 in the full suite run, 3/3 in isolated repeats) — not flaky. Reported, not
  * fixed, per docs/GROUND_RULES.md.
+ *
+ * UPDATE 2026-12-14 (commit 196d51f): FIXED, per the dev team's reply
+ * (`reports/2026-12-14-qa-security-hardening-web-reply.md`). `resetNotesEditorContext()` now takes
+ * an opt-in `{ clearFailedRetries }` flag (default `false`): the logout button and the
+ * `dayflow:session-expired` handler in app.js now pass `{ clearFailedRetries: true }` (a genuine
+ * identity transition), while `onAuthSuccess()`'s ordinary-reload call passes
+ * `{ clearFailedRetries: false }`, leaving `STATE.failedNotesWeekKeys` intact. `state.js`'s
+ * `loadStateFromStorage()` also gained an explicit per-user reset so a user with no saved retry
+ * queue starts clean rather than inheriting a stale Set. Verified against the fix (see report) —
+ * the test below is a normal test again.
  */
 test.describe('notes save behavior', () => {
   test('pure navigation (view-mode buttons, week nav) fires no notes save when notes were never touched', async ({
@@ -155,7 +165,6 @@ test.describe('notes save behavior', () => {
   test('a note whose save failed survives a reload during the outage and is sent after recovery (Finding 12 persistence)', async ({
     page,
   }) => {
-    test.fail(); // regressed by commit 839d2b2's resetNotesEditorContext() — see file header
     await registerAndLoginViaUI(page);
     const iso = (d: Date) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

@@ -9,15 +9,20 @@ source ./env.sh
 
 REDIRECT_PORT="${MOBILE_QA_TLS_PORT:-8543}"
 SEED_FILE="$ARTIFACTS_DIR/widget-test-user.json"
+UPNEXT_SEED_FILE="$ARTIFACTS_DIR/widget-upnext-user.json"
 
-if [ ! -f "$SEED_FILE" ]; then
-  echo "No $SEED_FILE found — run backend-up.sh then ../backend/seed-widget-test.mjs first." >&2
+if [ ! -f "$SEED_FILE" ] || [ ! -f "$UPNEXT_SEED_FILE" ]; then
+  echo "No $SEED_FILE / $UPNEXT_SEED_FILE found — run backend-up.sh then ../backend/seed-widget-test.mjs first." >&2
   exit 1
 fi
 
 QA_EMAIL=$(node ./read-json-field.mjs "$SEED_FILE" email)
 QA_PASSWORD=$(node ./read-json-field.mjs "$SEED_FILE" password)
 QA_PLANNED_TASK=$(node ./read-json-field.mjs "$SEED_FILE" plannedTask)
+
+QA_UPNEXT_EMAIL=$(node ./read-json-field.mjs "$UPNEXT_SEED_FILE" email)
+QA_UPNEXT_PASSWORD=$(node ./read-json-field.mjs "$UPNEXT_SEED_FILE" password)
+QA_UPNEXT_TASK=$(node ./read-json-field.mjs "$UPNEXT_SEED_FILE" upcomingTask)
 
 echo "== installing APKs =="
 "$ADB" install -r "$ARTIFACTS_DIR/app-debug.apk"
@@ -47,6 +52,9 @@ run_instrumented_test \
   -e qaEmail "$QA_EMAIL" \
   -e qaPassword "$QA_PASSWORD" \
   -e qaPlannedTask "$QA_PLANNED_TASK" \
+  -e qaUpNextEmail "$QA_UPNEXT_EMAIL" \
+  -e qaUpNextPassword "$QA_UPNEXT_PASSWORD" \
+  -e qaUpNextTask "$QA_UPNEXT_TASK" \
   com.dayflow.qa.harness.test/androidx.test.runner.AndroidJUnitRunner
 
 echo "== confirming the dev's real host port 443 is untouched =="

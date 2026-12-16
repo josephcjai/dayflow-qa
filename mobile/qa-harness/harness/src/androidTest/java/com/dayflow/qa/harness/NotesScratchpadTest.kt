@@ -91,7 +91,10 @@ class NotesScratchpadTest {
 
         noteEditorField(device).text = "# QA-NOTE-HEADING\n\nQA-NOTE-BODY-TEXT"
 
-        TestSupport.clickExactText(device, "👁️ Preview")
+        // UPDATE 2026-12-14 (commit 4fc2b03): the Edit/Preview view-switcher dropped its emoji
+        // prefix as part of a layout-alignment pass ("👁️ Preview" -> a separate Icon + plain
+        // "Preview" text; same for "✏️ Edit" below) — purely cosmetic, same toggle behavior.
+        TestSupport.clickExactText(device, "Preview")
         assertTrue(
             "Expected the rendered heading to appear without its markdown '#' prefix",
             device.wait(Until.hasObject(By.text("QA-NOTE-HEADING")), 8_000)
@@ -105,7 +108,7 @@ class NotesScratchpadTest {
             device.hasObject(By.textContains("QA-NOTE-BODY-TEXT"))
         )
 
-        TestSupport.clickExactText(device, "✏️ Edit")
+        TestSupport.clickExactText(device, "Edit")
         assertTrue(
             "Expected the raw markdown source (with its '#' prefix) to be back once in Edit mode",
             device.wait(Until.hasObject(By.textContains("# QA-NOTE-HEADING")), 8_000)

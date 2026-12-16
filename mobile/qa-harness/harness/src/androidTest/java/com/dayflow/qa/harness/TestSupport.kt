@@ -82,7 +82,24 @@ object TestSupport {
         // launch of "Displayed <target app>/.presentation.MainActivity for user 0: +52s854ms" —
         // a fresh DB/DI cold start after data is cleared is genuinely slower than a normal
         // launch, not a flake. 90s covers that with margin.
-        check(device.wait(Until.hasObject(By.pkg(TARGET_APP_PACKAGE).depth(0)), 90_000)) {
+        //
+        // UPDATE 2026-12-15 (WidgetTest flakiness): a plain wait-for-foreground here can hang
+        // for the full 90s even though the app DID come up — if the POST_NOTIFICATIONS system
+        // dialog (GrantPermissionsActivity, a separate package/task) wins the race and takes
+        // over as the frontmost window before this ever gets a successful poll in, dumpsys
+        // window showed com.google.android.permissioncontroller as mCurrentFocus with no
+        // com.dayflowapp.mobile window visible at all underneath it — so By.pkg(TARGET).depth(0)
+        // never matches until it's dismissed. Every other dialog-aware wait in this file
+        // (pollUntilVisible, pollUntilVisibleDenyingPermissionPrompt) already treats this
+        // dialog's timing as unpredictable rather than confined to some early window; this
+        // helper didn't, even though it runs before any of those and is just as exposed.
+        val deadline = System.currentTimeMillis() + 90_000
+        while (System.currentTimeMillis() < deadline) {
+            if (device.hasObject(By.pkg(TARGET_APP_PACKAGE).depth(0))) return
+            systemAllowButton(device)?.click()
+            Thread.sleep(300)
+        }
+        check(device.hasObject(By.pkg(TARGET_APP_PACKAGE).depth(0))) {
             "App did not come to the foreground"
         }
     }
