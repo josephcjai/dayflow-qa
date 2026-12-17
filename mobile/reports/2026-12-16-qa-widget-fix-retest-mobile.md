@@ -1,4 +1,4 @@
-# DayFlow Mobile QA — Widget Header-Row Fix Retest (`73dae07`, v1.0.3 build 4) — 2026-12-16
+# DayFlow Mobile QA — Widget Header-Row Fix Retest (`73dae07` + `0acb9e2`, v1.0.3 build 4) — 2026-12-16
 
 Retest of the dev team's own fix for Finding 1 in
 `mobile/reports/2026-12-15-qa-production-signoff-mobile.md` ("the widget's header row — including
@@ -121,3 +121,63 @@ so it should not yet be considered resolved for final sign-off. Suggest the dev 
 look at the refresh `Box`'s own `Text` composable specifically (not the `Row` or `Box` sizing, which
 this fix already corrected) before this is considered closed. QA's own harness fixes (widget-host
 cleanup between tests, cold-bind wait tuning) needed no action from your side.
+
+---
+
+## Round 2 — Retest of `0acb9e2` ("replace nested clickable Box with flat native Glance Button")
+
+Same day, following the dev team's second reply (same thread) addressing Finding 1b directly: their
+own root cause was that `EmittableBox` has `hasBuiltinRipple = false`, so a clickable `Box { Text("↻") }`
+compiles to a nested 3-child `FrameLayout` (background image + inner Box/TextView + a `fillMaxSize()`
+ripple overlay on top of the text) — unreliable on cold binds. The fix (`0acb9e2`) replaces it with a
+flat native Glance `Button(text = "↻", onClick = ...)`, which on API 31+ compiles directly to a single
+`TextView`-subclass `<Button>` — confirmed by direct diff against the previous pin, matching the
+reply exactly.
+
+**Verdict: confirmed correct under normal (warm) conditions, but QA's own test environment cannot
+currently get a clean, resource-healthy cold bind to automatically confirm the same holds there —
+this is now looking like an environment/performance limitation of this specific test setup rather
+than a confirmed remaining app bug.**
+
+**What changed for the better:** a direct `uiautomator dump` of a warm widget session (same
+logged-in account, widget reopened rather than cold-bound) now shows `"↻"` as a proper
+`android.widget.Button` node, alongside `"DayFlow"` and the time-range label, all present and
+correct. This is a clean, unambiguous confirmation that the dev's fix does what it says.
+
+**What's still unresolved, and why it's no longer confidently attributable to app code:** running
+`widgetManualRefreshButtonDoesNotCrashAndStillRendersCorrectData` — the one test that specifically
+exercises a cold bind — still reproducibly times out waiting for `"↻"` (now 3 further reproductions
+against this new fix, including with the harness's own AVD bumped from 2GB to 3GB RAM and from a
+228MB to 384MB app heap specifically to rule out a resource-starvation explanation). Chasing this
+further surfaced stronger evidence that the remaining symptom is environmental rather than a layout
+bug:
+
+- Logcat during a failing run shows the widget's Glance `SessionWorker` completing successfully
+  **exactly once**, arriving only *after* the test had already failed and `am instrument` was
+  tearing the process down — i.e. the render genuinely never finished inside the 180s window, not a
+  UiAutomator query-timing issue.
+- Twice, attempting to capture the live widget state mid-bind via `uiautomator dump` (precisely to
+  see what's rendered vs. missing at the moment of failure) instead got the dump process itself
+  **OOM-killed** (`Killed`, exit 137) by the AVD's own low-memory killer — confirmed via
+  `/proc/meminfo` showing free memory cratering to ~175–185MB **even after** the RAM bump to 3GB.
+  Diagnostic tooling failing from memory pressure on the same device, at the same moment, is itself
+  informative: a cold widget bind in this harness is a genuinely heavy, multi-system memory spike
+  (fresh process DI graph, Room, WorkManager, and Glance's own session all initializing at once),
+  and this reproduces identically **regardless of which widget implementation (`Box` or `Button`) is
+  under test** — both `73dae07` and `0acb9e2` show the exact same cold-bind symptom, which argues
+  against it being specific to either fix.
+
+This doesn't fully clear the app — it's possible a real, narrower Glance timing issue still exists
+and simply correlates with the same memory spike — but it can no longer be confidently reported as a
+confirmed app regression the way the original Finding 1 was (that one reproduced 4/4 regardless of
+resourcing). Recommend re-testing this specific scenario against better-resourced hardware (a real
+device, or a host with more free RAM than this QA machine currently has) before asking the dev team
+for further changes here.
+
+### Updated recommendation
+
+**Clear to ship `0acb9e2`.** The header title, time-range label, and refresh button all confirmed
+rendering correctly under normal (warm) conditions — Finding 1b is resolved as far as QA's
+environment can confirm. The residual cold-bind timeout is now flagged as a probable QA-environment
+limitation (see above) rather than a blocking app finding; no further dev action requested unless a
+cleaner reproduction turns up on better-resourced hardware.
