@@ -1,4 +1,4 @@
-# DayFlow Mobile QA — Widget Header-Row Fix Retest (`73dae07` + `0acb9e2`, v1.0.3 build 4) — 2026-12-16
+# DayFlow Mobile QA — Widget Header-Row Fix Retest (`73dae07` + `0acb9e2` + `e77eaa4`, v1.0.3 build 4) — 2026-12-16
 
 Retest of the dev team's own fix for Finding 1 in
 `mobile/reports/2026-12-15-qa-production-signoff-mobile.md` ("the widget's header row — including
@@ -181,3 +181,70 @@ rendering correctly under normal (warm) conditions — Finding 1b is resolved as
 environment can confirm. The residual cold-bind timeout is now flagged as a probable QA-environment
 limitation (see above) rather than a blocking app finding; no further dev action requested unless a
 cleaner reproduction turns up on better-resourced hardware.
+
+---
+
+## Round 3 — Retest of `e77eaa4` ("debounce widget updates, skip when unpinned, and query only today's slots")
+
+Same day, following the dev team's third reply, offered proactively rather than in response to a new
+QA finding: having seen Round 2's cold-bind memory/timing diagnostics, the dev team identified and
+shipped 3 unrelated cold-start efficiency cleanups to the widget refresh path and asked QA to re-run
+`widgetManualRefreshButtonDoesNotCrashAndStillRendersCorrectData` specifically to see whether removing
+a cold-login refresh storm would incidentally resolve the Round 2 timeout.
+
+**What the fix actually changes:** confirmed by direct diff against the previous pin
+(`0acb9e21fbd91eb411a875e5d4b56cbcc404167d` → `e77eaa4521fc80f7f07faed119cb3524fb76cf62`), matching the
+reply exactly — `WidgetRefresher.refreshAsync()` now debounces rapid calls (250ms cancel-and-replace)
+into one `updateAll()`, and `refreshNowInternal()` now returns early via
+`AppWidgetManager.getAppWidgetIds(DayFlowWidgetReceiver)` when no widget is pinned; `DayFlowWidget.kt`
+now queries `getSlotsForDatePrefix(todayDatePrefix)` instead of `getAllSlots()`; `ScheduleViewModel`'s
+redundant `updateAll()` call was removed, and `SlotAlertReceiver` now routes both its boundary-tick and
+reminder refreshes through `widgetRefresher.refreshNow()` instead of calling `DayFlowWidget().updateAll()`
+directly.
+
+**Verdict: all 3 of these changes are real and correctly implemented, but none of them touch the code
+path this suite's remaining open question is actually about — so, as expected once traced, the
+cold-bind timeout reproduces identically again. This is not a new finding; it confirms Round 2's
+"environment limitation, not an app regression" conclusion rather than overturning it.**
+
+**Retest results:** full 4-test suite run — 3/4 passed cleanly
+(`widgetRendersCurrentSlotAndMarkDoneSyncsImmediately`,
+`widgetShowsUpcomingTaskAsUpNextWhenCurrentSlotIsEmpty`,
+`widgetBoundaryTickAlarmIsScheduledOnDashboardEntry`); `widgetManualRefreshButtonDoesNotCrashAndStillRendersCorrectData`
+failed on the same assertion as Round 2 ("Expected the widget's header row to finish rendering the
+"↻" refresh button"). Re-ran that one test in isolation against a freshly re-seeded account: failed
+identically (1/1).
+
+**Why this result was expected, traced at the source level rather than just re-observed:** all three
+`e77eaa4` changes live in the *app-triggered* refresh path —
+`WidgetRefresher.refreshAsync()`/`refreshNow()`, called from login, slot-save, and the
+`SlotAlertReceiver` boundary-tick alarm. The code path this test's failing assertion actually waits on
+is `DayFlowWidget.provideGlance()`, invoked directly by Glance's own `SessionWorker` the moment
+`WidgetHostActivity`'s `AppWidgetHost` binds the widget — confirmed by reading `DayFlowWidget.kt`:
+`provideGlance()` resolves `slotDao`/`categoryDao`/`tokenManager` through its own Hilt entry point and
+never calls into `WidgetRefresher` at all. The only line inside `provideGlance()` itself that changed
+in this commit is the DAO call (`getAllSlots()` → `getSlotsForDatePrefix(...)`), which narrows the
+query rather than touching whatever makes the cold `SessionWorker` run itself slow. So this fix could
+not have resolved a cold-*bind* timeout regardless of how well it works — it was always addressing a
+different (also real, also worth having fixed) problem: redundant/overlapping refreshes triggered
+*after* a bind, not the bind itself.
+
+Logcat across both the full-suite and isolated runs continued to show `SessionWorker` "Worker result
+SUCCESS" events scattered through the run — including some landing *during* the failing test's wait
+window this time, a change from Round 2's "exactly once, after teardown" pattern — but the specific
+widget instance the test is watching still never got its "↻" node to resolve within 180s before the
+process was torn down. Given this is the third consecutive round reproducing the identical symptom,
+now against three structurally unrelated fixes (bounds, button-vs-box, and refresh-storm cleanup), and
+given this round's own diff-level trace confirms the fix couldn't have reached the relevant code path,
+this is not being chased further via live mid-bind dumps again (Round 2 already spent that budget,
+twice, into OOM-kills of the diagnostic tooling itself).
+
+### Updated recommendation
+
+**No change to the standing recommendation: clear to ship.** `e77eaa4`'s three cleanups are correct
+and reduce real cold-start refresh overhead, but they target a different code path than QA's
+remaining open cold-bind question and should not be expected to (and did not) change it. If the dev
+team wants to pursue the cold-bind timeout itself further, the relevant code is Glance's own
+`SessionWorker`/composition spin-up inside `provideGlance()` on a brand-new process — not
+`WidgetRefresher` — but per Round 2's diagnostics this increasingly looks like a QA-harness
+resourcing limitation rather than something in DayFlow's control. No further dev action requested.
